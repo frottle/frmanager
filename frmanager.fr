@@ -526,6 +526,17 @@ DEFINE UNCONFINED FUNCTION cmdBuild TAKING pkg AS String AND state AS Space<Mana
         OF cur, lastPackage AS pkg, removals AS removals OF cur END WITH).
 END FUNCTION.
 
+DEFINE UNCONFINED FUNCTION ensurePackage TAKING pkg AS String GIVING Unit.
+    IF pathExists(packageDir(pkg) JOINED WITH "/frpackage") THEN
+        GIVE().
+    OTHERWISE
+        LET dir BE frackagesDir().
+        PERFORM mkdir(dir).
+        PERFORM mkdir(dir JOINED WITH "/packages").
+        GIVE fetchPackage(pkg, dir, latestSha("frottle/frackages")).
+    END IF.
+END FUNCTION.
+
 DEFINE UNCONFINED FUNCTION installPkg TAKING pkg AS String AND state AS Space<ManagerState> AND
     visited AS Space<List<String>> GIVING Unit.
     IF NOT validPkgName(pkg) THEN
@@ -537,12 +548,13 @@ DEFINE UNCONFINED FUNCTION installPkg TAKING pkg AS String AND state AS Space<Ma
         GIVE().
     OTHERWISE
         PERFORM spaceUpdate(visited, Cons(pkg, spaceRead(visited))).
-        PERFORM cmdBuild(pkg, state).
+        PERFORM ensurePackage(pkg).
         LET manifest BE readFile(packageDir(pkg) JOINED WITH "/frpackage").
         LET lines BE splitLines(manifest).
         LET deps BE fieldValue(lines, "deps").
         PERFORM forEach(WITH dep AS String GIVE installPkg(dep, state, visited), splitByComma(
             deps)).
+        PERFORM cmdBuild(pkg, state).
         LET dest BE prefixDir() JOINED WITH "/share/frottle/packages/" JOINED WITH pkg.
         PERFORM mkdir(dest).
         LET files BE packageFiles(pkg).
