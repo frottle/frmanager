@@ -533,7 +533,13 @@ DEFINE UNCONFINED FUNCTION ensurePackage TAKING pkg AS String GIVING Unit.
         LET dir BE frackagesDir().
         PERFORM mkdir(dir).
         PERFORM mkdir(dir JOINED WITH "/packages").
-        GIVE fetchPackage(pkg, dir, latestSha("frottle/frackages")).
+        LET sha BE latestSha("frottle/frackages").
+        PERFORM fetchPackage(pkg, dir, sha).
+        IF frackagesVersion() IS EQUAL TO "unknown" THEN
+            PERFORM writeFile(dir JOINED WITH "/.frackages-version", shortSha(sha)).
+        OTHERWISE
+            GIVE().
+        END IF.
     END IF.
 END FUNCTION.
 
