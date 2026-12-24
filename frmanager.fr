@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// frmanager - the Frottle package manager, written in Frottle.
+//
+// Usage:
+//   frottle run frmanager.fr install
+//   frottle run frmanager.fr update
+//   frottle run frmanager.fr list
+//   frottle run frmanager.fr info <package>
+//   frottle run frmanager.fr build <package>
+//   frottle run frmanager.fr install-package <package>
+//   frottle run frmanager.fr status
+//
+// Environment:
+//   FRMANAGER_PREFIX  install prefix (default: /usr/local)
+//   FRACKAGES_DIR     frackages checkout (default: frackages)
+//   FROTTLE_REPO      frottle source checkout (default: .)
+//   FROTTLE_BIN       frottle binary to install/use (default: target/release/frottle)
+
+struct ManagerState {
+    builds: Int,
+    installs: Int,
+    lastPackage: String,
+}
+
+fn forEach<T>(f: fn(T) -> Unit, xs: List<T>) -> Unit {
+    match xs {
+        Nil => (),
+        Cons(x, rest) => {
+            f(x);
+            forEach(f, rest)
+        },
+    }
+}
+
+fn isSpaceChar(c: String) -> Bool {
+    c == " " || c == "\t" || c == "\r"
+}
+
+fn trimLeft(s: String) -> String {
+    if strLength(s) == 0 {
+        s
+    } else if isSpaceChar(strSlice(s, 0, 1)) {
+        trimLeft(strSlice(s, 1, strLength(s)))
+    } else {
+        s
+    }
+}
+
+fn trimRight(s: String) -> String {
+    let n = strLength(s);
+    if n == 0 {
+        s
+    } else if isSpaceChar(strSlice(s, n - 1, n)) {
+        trimRight(strSlice(s, 0, n - 1))
+    } else {
+        s
+    }
+}
+
+fn trim(s: String) -> String {
+    trimRight(trimLeft(s))
+}
+
+fn fieldValue(lines: List<String>, key: String) -> String {
+    match lines {
+        Nil => "",
+        Cons(line, rest) => if strStartsWith(line, key ++ ":") {
+            trim(strSlice(line, strLength(key) + 1, strLength(line)))
+        } else {
+            fieldValue(rest, key)
+        },
+    }
+}
+
+fn requireField(lines: List<String>, key: String, pkg: String) -> String {
+    let value = fieldValue(lines, key);
+    if strLength(value) == 0 {
+        error("package `" ++ pkg ++ "` is missing required manifest field `" ++ key ++ "`")
+    } else {
+        value
+    }
+}
+
+fn prefixDir() -> String {
+    let p = envVar("FRMANAGER_PREFIX");
+    if strLength(p) == 0 { "/usr/local" } else { p }
+}
+
+fn frackagesDir() -> String {
+    let d = envVar("FRACKAGES_DIR");
+    if strLength(d) == 0 { "frackages" } else { d }
+}
+
+fn frottleRepo() -> String {
+    let d = envVar("FROTTLE_REPO");
+    if strLength(d) == 0 { "." } else { d }
+}
+
+fn frottleBin() -> String {
+    let b = envVar("FROTTLE_BIN");
+    if strLength(b) == 0 { "target/release/frottle" } else { b }
+}
+
+fn frmanagerSrc() -> String {
+    let s = envVar("FRMANAGER_SRC");
+    if strLength(s) == 0 { "frmanager.fr" } else { s }
+}
+
+fn packageDir(pkg: String) -> String {
+    frackagesDir() ++ "/packages/" ++ pkg
+}
+
+fn packageFiles(pkg: String) -> List<String> {
+    let manifest = readFile(packageDir(pkg) ++ "/frpackage");
+    let lines = splitLines(manifest);
+    let sources = fieldValue(lines, "sources");
+    if strLength(sources) == 0 {
+        [requireField(lines, "entry", pkg)]
+    } else {
+        map(|s: String| trim(s), splitByComma(sources))
+    }
+}
+
+fn splitByComma(s: String) -> List<String> {
+    let n = strLength(s);
+    let out = spaceNew(Nil);
+    let current = spaceNew("");
+    let i = spaceNew(0);
+    whileLoop(
+        || spaceRead(i) < n,
+        || {
+            let c = strSlice(s, spaceRead(i), spaceRead(i) + 1);
+            if c == "," {
+                spaceUpdate(out, Cons(trim(spaceRead(current)), spaceRead(out)));
+                spaceUpdate(current, "")
+            } else {
+                spaceUpdate(current, spaceRead(current) ++ c)
+            };
+            spaceUpdate(i, spaceRead(i) + 1)
+        }
+    );
+    if strLength(trim(spaceRead(current))) > 0 {
+        spaceUpdate(out, Cons(trim(spaceRead(current)), spaceRead(out)))
+    } else {
+        ()
+    };
+    reverse(spaceRead(out))
+}
+
+fn printUsage() -> Unit {
+    println("frmanager - Frottle package manager");
+    println("usage: frottle run frmanager.fr <command> [package]");
+    println("  install                  install frottle system-wide");
+    println("  update                   clone or update frackages");
+    println("  list                     list packages in the index");
+    println("  info <package>           show a package manifest");
+    println("  build <package>          typecheck/build a package on device");
+    println("  install-package <package> build and install a package");
+    println("  download <url> <dest>    download a file with curl");
+    println("  search <term>            search package names/descriptions");
+    println("  status                   show diff-memory manager state");
+}
+
+fn cmdInstall(state: Space<ManagerState>) -> Unit {
+    let prefix = prefixDir();
+    let repo = frottleRepo();
+    let bin = frottleBin();
+    let share = prefix ++ "/share/frottle";
+    runCommand("mkdir", ["-p", prefix ++ "/bin"]);
+    runCommand("mkdir", ["-p", share ++ "/lib"]);
+    runCommand("mkdir", ["-p", share ++ "/selfhost"]);
+    runCommand("mkdir", ["-p", share ++ "/packages"]);
+    runCommand("install", ["-Dm755", bin, prefix ++ "/bin/frottle"]);
+    let preludeSrc = repo ++ "/lib/prelude.fr";
+    let preludeDst = share ++ "/lib/prelude.fr";
+    runCommand("install", ["-Dm644", preludeSrc, preludeDst]);
+    let selfhostSrc = repo ++ "/selfhost/frottle.fr";
+    let selfhostDst = share ++ "/selfhost/frottle.fr";
+    runCommand("install", ["-Dm644", selfhostSrc, selfhostDst]);
+    let mgrDst = share ++ "/frmanager.fr";
+    runCommand("install", ["-Dm644", frmanagerSrc(), mgrDst]);
+    let launcher = "#!/bin/sh\nexec " ++ prefix ++ "/bin/frottle run "
+        ++ mgrDst ++ " \"$@\"\n";
+    writeFile(prefix ++ "/bin/frmanager", launcher);
+    runCommand("chmod", ["755", prefix ++ "/bin/frmanager"]);
+    println("installed frottle -> " ++ prefix ++ "/bin/frottle");
+    println("installed frmanager -> " ++ prefix ++ "/bin/frmanager");
+    println("installed runtime -> " ++ share);
+    let cur = spaceRead(state);
+    spaceUpdate(state, ManagerState {
+        builds: cur.builds,
+        installs: cur.installs + 1,
+        lastPackage: "frottle",
+    })
+}
+
+fn cmdUpdate() -> Unit {
+    let dir = frackagesDir();
+    let script = "if [ -d '" ++ dir ++ "/.git' ]; then git -C '" ++ dir
+        ++ "' pull --ff-only; else git clone https://github.com/frottle/frackages.git '"
+        ++ dir ++ "'; fi";
+    runCommand("sh", ["-c", script]);
+    println("updated frackages in " ++ dir)
+}
+
+fn cmdDownload(url: String, dest: String) -> Unit {
+    runCommand("curl", ["-fsSL", "-o", dest, url]);
+    println("downloaded " ++ url ++ " -> " ++ dest)
+}
+
+fn cmdSearch(term: String) -> Unit {
+    let index = readFile(frackagesDir() ++ "/index");
+    let lines = splitLines(index);
+    let names = filter(|l: String| strLength(trim(l)) > 0, lines);
+    forEach(
+        |pkg: String| {
+            let manifest = readFile(packageDir(pkg) ++ "/frpackage");
+            let fields = splitLines(manifest);
+            let desc = fieldValue(fields, "description");
+            if strContains(pkg, term) || strContains(desc, term) {
+                println(pkg ++ " " ++ fieldValue(fields, "version") ++ " - " ++ desc)
+            } else {
+                ()
+            }
+        },
+        names
+    )
+}
+
+fn cmdList() -> Unit {
+    let index = readFile(frackagesDir() ++ "/index");
+    let lines = splitLines(index);
+    let names = filter(|l: String| strLength(trim(l)) > 0, lines);
+    forEach(
+        |pkg: String| {
+            let manifest = readFile(packageDir(pkg) ++ "/frpackage");
+            let fields = splitLines(manifest);
+            let ver = fieldValue(fields, "version");
+            let desc = fieldValue(fields, "description");
+            println(pkg ++ " " ++ ver ++ " - " ++ desc)
+        },
+        names
+    )
+}
+
+fn cmdInfo(pkg: String) -> Unit {
+    println(readFile(packageDir(pkg) ++ "/frpackage"))
+}
+
+fn validateManifest(pkg: String, lines: List<String>) -> Unit {
+    let name = requireField(lines, "name", pkg);
+    if name != pkg {
+        error("manifest name `" ++ name ++ "` does not match package `" ++ pkg ++ "`")
+    } else {
+        ()
+    };
+    requireField(lines, "version", pkg);
+    let license = requireField(lines, "license", pkg);
+    if !strStartsWith(license, "AGPL-3.0") {
+        error("package `" ++ pkg ++ "` must be AGPL-3.0 licensed, found `" ++ license ++ "`")
+    } else {
+        ()
+    };
+    requireField(lines, "entry", pkg);
+    ()
+}
+
+fn cmdBuild(pkg: String, state: Space<ManagerState>) -> Unit {
+    let manifest = readFile(packageDir(pkg) ++ "/frpackage");
+    let lines = splitLines(manifest);
+    validateManifest(pkg, lines);
+    let entry = fieldValue(lines, "entry");
+    let entryPath = packageDir(pkg) ++ "/" ++ entry;
+    runCommand(frottleBin(), ["check", entryPath]);
+    println("built " ++ pkg ++ " " ++ fieldValue(lines, "version"));
+    let cur = spaceRead(state);
+    spaceUpdate(state, ManagerState {
+        builds: cur.builds + 1,
+        installs: cur.installs,
+        lastPackage: pkg,
+    })
+}
+
+fn cmdInstallPackage(pkg: String, state: Space<ManagerState>) -> Unit {
+    cmdBuild(pkg, state);
+    let dest = prefixDir() ++ "/share/frottle/packages/" ++ pkg;
+    runCommand("mkdir", ["-p", dest]);
+    let files = packageFiles(pkg);
+    forEach(
+        |file: String| {
+            let src = packageDir(pkg) ++ "/" ++ file;
+            let dst = dest ++ "/" ++ file;
+            runCommand("install", ["-Dm644", src, dst]);
+            ()
+        },
+        files
+    );
+    runCommand("install", ["-Dm644", packageDir(pkg) ++ "/frpackage", dest ++ "/frpackage"]);
+    println("installed package " ++ pkg ++ " -> " ++ dest);
+    let cur = spaceRead(state);
+    spaceUpdate(state, ManagerState {
+        builds: cur.builds,
+        installs: cur.installs + 1,
+        lastPackage: pkg,
+    })
+}
+
+fn cmdStatus(state: Space<ManagerState>) -> Unit {
+    println(show(spaceRead(state)));
+    println(memoryStats(()))
+}
+
+fn dispatch(cmd: String, args: List<String>, state: Space<ManagerState>) -> Unit {
+    if cmd == "install" {
+        cmdInstall(state)
+    } else if cmd == "update" {
+        cmdUpdate()
+    } else if cmd == "list" {
+        cmdList()
+    } else if cmd == "info" {
+        match args {
+            Cons(pkg, _) => cmdInfo(pkg),
+            Nil => error("frmanager: info requires a package name"),
+        }
+    } else if cmd == "build" {
+        match args {
+            Cons(pkg, _) => cmdBuild(pkg, state),
+            Nil => error("frmanager: build requires a package name"),
+        }
+    } else if cmd == "install-package" || cmd == "add" {
+        match args {
+            Cons(pkg, _) => cmdInstallPackage(pkg, state),
+            Nil => error("frmanager: install-package requires a package name"),
+        }
+    } else if cmd == "download" || cmd == "fetch" {
+        match args {
+            Cons(url, Cons(dest, _)) => cmdDownload(url, dest),
+            _ => error("frmanager: download requires <url> <dest>"),
+        }
+    } else if cmd == "search" {
+        match args {
+            Cons(term, _) => cmdSearch(term),
+            Nil => error("frmanager: search requires a term"),
+        }
+    } else if cmd == "status" {
+        cmdStatus(state)
+    } else if cmd == "help" || cmd == "--help" || cmd == "-h" {
+        printUsage()
+    } else {
+        error("frmanager: unknown command `" ++ cmd ++ "`")
+    }
+}
+
+fn collectArgs(i: Int, n: Int) -> List<String> {
+    if i >= n {
+        Nil
+    } else {
+        Cons(argAt(i), collectArgs(i + 1, n))
+    }
+}
+
+fn main() -> Unit {
+    let state = spaceNew(ManagerState { builds: 0, installs: 0, lastPackage: "" });
+    let n = argCount(());
+    if n == 0 {
+        printUsage()
+    } else {
+        let cmd = argAt(0);
+        let args = collectArgs(1, n);
+        dispatch(cmd, args, state)
+    }
+}

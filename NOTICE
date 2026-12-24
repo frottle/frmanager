@@ -1,0 +1,11 @@
+frmanager - Frottle package manager
+Copyright 2026 morawskidotmy and the Frottle contributors
+
+frmanager is licensed under the GNU Affero General Public License v3.0 or
+later (see LICENSE). The package manager logic is written in Frottle
+(frmanager.fr). The `install` file is a minimal POSIX shell bootstrap that
+fetches and launches the Frottle toolchain on a fresh system; it contains no
+package-manager logic.
+
+Design inspiration: uv (Astral, MIT/Apache-2.0) for fast package manager UX.
+No code was copied.

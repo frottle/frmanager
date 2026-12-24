@@ -1,0 +1,28 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Frottle one-line bootstrap installer. All manager logic lives in frmanager.fr.
+set -eu
+
+PREFIX="${FRMANAGER_PREFIX:-/usr/local}"
+BASE="${FROTTLE_BASE:-https://raw.githubusercontent.com/frottle/frottle/main}"
+MGR="${FRMANAGER_BASE:-https://raw.githubusercontent.com/frottle/frmanager/main}"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+mkdir -p "$TMP/repo/lib" "$TMP/repo/selfhost"
+curl -fsSL "$BASE/bootstrap/frottle-seed" -o "$TMP/frottle-seed"
+chmod +x "$TMP/frottle-seed"
+curl -fsSL "$BASE/lib/prelude.fr" -o "$TMP/repo/lib/prelude.fr"
+curl -fsSL "$BASE/selfhost/frottle.fr" -o "$TMP/repo/selfhost/frottle.fr"
+curl -fsSL "$MGR/frmanager.fr" -o "$TMP/frmanager.fr"
+
+FRACKAGES_DIR="${FRACKAGES_DIR:-$PREFIX/share/frottle/frackages}"
+export FRACKAGES_DIR
+FROTTLE_REPO="$TMP/repo" FROTTLE_BIN="$TMP/frottle-seed" \
+    FRMANAGER_SRC="$TMP/frmanager.fr" FRMANAGER_PREFIX="$PREFIX" \
+    "$TMP/frottle-seed" run "$TMP/frmanager.fr" install
+FROTTLE_BIN="$PREFIX/bin/frottle" FRMANAGER_PREFIX="$PREFIX" \
+    "$TMP/frottle-seed" run "$TMP/frmanager.fr" update
+FROTTLE_BIN="$PREFIX/bin/frottle" FRMANAGER_PREFIX="$PREFIX" \
+    "$TMP/frottle-seed" run "$TMP/frmanager.fr" install-package linter
+echo "Frottle installed. Run: frmanager list"
