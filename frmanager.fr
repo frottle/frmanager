@@ -304,6 +304,10 @@ fn cmdBuild(pkg: String, state: Space<ManagerState>) -> Unit {
 #[unconfined]
 fn cmdInstallPackage(pkg: String, state: Space<ManagerState>) -> Unit {
     cmdBuild(pkg, state);
+    let manifest = readFile(packageDir(pkg) ++ "/frpackage");
+    let lines = splitLines(manifest);
+    let deps = fieldValue(lines, "deps");
+    forEach(|dep: String| cmdInstallPackage(dep, state), splitByComma(deps));
     let dest = prefixDir() ++ "/share/frottle/packages/" ++ pkg;
     runCommand("mkdir", ["-p", dest]);
     let files = packageFiles(pkg);
