@@ -2,878 +2,894 @@
 //
 // frmanager - the Frottle package manager, written in Frottle.
 
-struct ManagerState {
-    builds: Int,
-    installs: Int,
-    lastPackage: String,
-    removals: Int,
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. frmanager.
 
-#[unconfined]
-fn forEach<T>(f: fn(T) -> Unit, xs: List<T>) -> Unit {
-    match xs {
-        Nil => (),
-        Cons(x, rest) => {
-            f(x);
-            forEach(f, rest)
-        },
-    }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn isSpaceChar(c: String) -> Bool {
-    c == " " || c == "\t" || c == "\r"
-}
+DEFINE RECORD ManagerState WITH
+    builds AS Int,
+    installs AS Int,
+    lastPackage AS String,
+    removals AS Int
+END RECORD.
 
-fn trimLeft(s: String) -> String {
-    if strLength(s) == 0 {
-        s
-    } else if isSpaceChar(strSlice(s, 0, 1)) {
-        trimLeft(strSlice(s, 1, strLength(s)))
-    } else {
-        s
-    }
-}
+PROCEDURE DIVISION.
 
-fn trimRight(s: String) -> String {
-    let n = strLength(s);
-    if n == 0 {
-        s
-    } else if isSpaceChar(strSlice(s, n - 1, n)) {
-        trimRight(strSlice(s, 0, n - 1))
-    } else {
-        s
-    }
-}
+DEFINE UNCONFINED FUNCTION forEach<T> TAKING f AS FUNCTION TAKING T GIVING Unit AND xs AS List<T>
+    GIVING Unit.
+    CONSIDER xs
+        WHEN []
+            GIVE().
+        WHEN Cons(x, rest)
+            PERFORM f(x).
+            GIVE forEach(f, rest).
+    END CONSIDER.
+END FUNCTION.
 
-fn trim(s: String) -> String {
-    trimRight(trimLeft(s))
-}
+DEFINE FUNCTION isSpaceChar TAKING c AS String GIVING Bool.
+    GIVE c IS EQUAL TO " " OR c IS EQUAL TO "\t" OR c IS EQUAL TO "\r".
+END FUNCTION.
 
-fn fieldValue(lines: List<String>, key: String) -> String {
-    match lines {
-        Nil => "",
-        Cons(line, rest) => if strStartsWith(line, key ++ ":") {
-            trim(strSlice(line, strLength(key) + 1, strLength(line)))
-        } else {
-            fieldValue(rest, key)
-        },
-    }
-}
+DEFINE FUNCTION trimLeft TAKING s AS String GIVING String.
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE s.
+    OTHERWISE
+    IF isSpaceChar(strSlice(s, 0, 1)) THEN
+        GIVE trimLeft(strSlice(s, 1, strLength(s))).
+    OTHERWISE
+        GIVE s.
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn requireField(lines: List<String>, key: String, pkg: String) -> String {
-    let value = fieldValue(lines, key);
-    if strLength(value) == 0 {
-        error("package `" ++ pkg ++ "` is missing required manifest field `" ++ key ++ "`")
-    } else {
-        value
-    }
-}
+DEFINE FUNCTION trimRight TAKING s AS String GIVING String.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE s.
+    OTHERWISE
+    IF isSpaceChar(strSlice(s, n MINUS 1, n)) THEN
+        GIVE trimRight(strSlice(s, 0, n MINUS 1)).
+    OTHERWISE
+        GIVE s.
+    END IF.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn isRoot() -> Bool {
-    envVar("USER") == "root" || envVar("HOME") == "/root"
-}
+DEFINE FUNCTION trim TAKING s AS String GIVING String.
+    GIVE trimRight(trimLeft(s)).
+END FUNCTION.
 
-#[unconfined]
-fn prefixDir() -> String {
-    let p = envVar("FRMANAGER_PREFIX");
-    if strLength(p) > 0 {
-        p
-    } else if isRoot() {
-        "/usr/local"
-    } else {
-        let home = envVar("HOME");
-        if strLength(home) > 0 { home ++ "/.local" } else { "/usr/local" }
-    }
-}
+DEFINE FUNCTION fieldValue TAKING lines AS List<String> AND key AS String GIVING String.
+    CONSIDER lines
+        WHEN []
+            GIVE "".
+        WHEN Cons(line, rest)
+            IF strStartsWith(line, key JOINED WITH ":") THEN
+                GIVE trim(strSlice(line, strLength(key) PLUS 1, strLength(line))).
+            OTHERWISE
+                GIVE fieldValue(rest, key).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-#[unconfined]
-fn frackagesDir() -> String {
-    let d = envVar("FRACKAGES_DIR");
-    if strLength(d) == 0 { "frackages" } else { d }
-}
+DEFINE FUNCTION requireField TAKING lines AS List<String> AND key AS String AND pkg AS String GIVING
+    String.
+    LET value BE fieldValue(lines, key).
+    IF strLength(value) IS EQUAL TO 0 THEN
+        GIVE error("package `" JOINED WITH pkg JOINED WITH "` is missing required manifest field `"
+            JOINED WITH key JOINED WITH "`").
+    OTHERWISE
+        GIVE value.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn frottleRepo() -> String {
-    let d = envVar("FROTTLE_REPO");
-    if strLength(d) == 0 { "." } else { d }
-}
+DEFINE UNCONFINED FUNCTION isRoot GIVING Bool.
+    GIVE envVar("USER") IS EQUAL TO "root" OR envVar("HOME") IS EQUAL TO "/root".
+END FUNCTION.
 
-#[unconfined]
-fn frottleBin() -> String {
-    let b = envVar("FROTTLE_BIN");
-    if strLength(b) == 0 { "bootstrap/frottle-seed" } else { b }
-}
+DEFINE UNCONFINED FUNCTION prefixDir GIVING String.
+    LET p BE envVar("FRMANAGER_PREFIX").
+    IF strLength(p) IS GREATER THAN 0 THEN
+        GIVE p.
+    OTHERWISE
+    IF isRoot() THEN
+        GIVE "/usr/local".
+    OTHERWISE
+        LET home BE envVar("HOME").
+        IF strLength(home) IS GREATER THAN 0 THEN
+            GIVE home JOINED WITH "/.local".
+        OTHERWISE
+            GIVE "/usr/local".
+        END IF.
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn validPkgChar(c: String) -> Bool {
-    let n = charCode(c);
-    (n >= 97 && n <= 122) || (n >= 48 && n <= 57) || n == 45 || n == 95
-}
+DEFINE UNCONFINED FUNCTION frackagesDir GIVING String.
+    LET d BE envVar("FRACKAGES_DIR").
+    IF strLength(d) IS EQUAL TO 0 THEN
+        GIVE "frackages".
+    OTHERWISE
+        GIVE d.
+    END IF.
+END FUNCTION.
 
-fn validPkgName(s: String) -> Bool {
-    let n = strLength(s);
-    if n == 0 {
-        false
-    } else if strContains(s, "/") || strContains(s, "\\") || strContains(s, "..") {
-        false
-    } else {
-        all(|c: String| validPkgChar(c), strChars(s))
-    }
-}
+DEFINE UNCONFINED FUNCTION frottleRepo GIVING String.
+    LET d BE envVar("FROTTLE_REPO").
+    IF strLength(d) IS EQUAL TO 0 THEN
+        GIVE ".".
+    OTHERWISE
+        GIVE d.
+    END IF.
+END FUNCTION.
 
-fn safeRelPath(p: String) -> Bool {
-    strLength(p) > 0 && !strStartsWith(p, "/")
-        && !strContains(p, "..") && !strContains(p, "\\")
-}
+DEFINE UNCONFINED FUNCTION frottleBin GIVING String.
+    LET b BE envVar("FROTTLE_BIN").
+    IF strLength(b) IS EQUAL TO 0 THEN
+        GIVE "bootstrap/frottle-seed".
+    OTHERWISE
+        GIVE b.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn frmanagerSrc() -> String {
-    let s = envVar("FRMANAGER_SRC");
-    if strLength(s) == 0 { "frmanager.fr" } else { s }
-}
+DEFINE FUNCTION validPkgChar TAKING c AS String GIVING Bool.
+    LET n BE charCode(c).
+    GIVE n IS AT LEAST 97 AND n IS AT MOST 122 OR n IS AT LEAST 48 AND n IS AT MOST 57 OR n
+        IS EQUAL TO 45 OR n IS EQUAL TO 95.
+END FUNCTION.
 
-#[unconfined]
-fn packageDir(pkg: String) -> String {
-    frackagesDir() ++ "/packages/" ++ pkg
-}
+DEFINE FUNCTION validPkgName TAKING s AS String GIVING Bool.
+    LET n BE strLength(s).
+    IF n IS EQUAL TO 0 THEN
+        GIVE FALSE.
+    OTHERWISE
+    IF strContains(s, "/") OR strContains(s, "\\") OR strContains(s, "..") THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE all(WITH c AS String GIVE validPkgChar(c), strChars(s)).
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn rawBaseUrl() -> String {
-    "https://raw.githubusercontent.com/frottle/frackages/main/"
-}
+DEFINE FUNCTION safeRelPath TAKING p AS String GIVING Bool.
+    GIVE strLength(p) IS GREATER THAN 0 AND NOT strStartsWith(p, "/") AND NOT strContains(p, "..")
+        AND NOT strContains(p, "\\").
+END FUNCTION.
 
-fn findCharFrom(s: String, ch: String, start: Int) -> Int {
-    if start >= strLength(s) {
-        -1
-    } else if strSlice(s, start, start + 1) == ch {
-        start
-    } else {
-        findCharFrom(s, ch, start + 1)
-    }
-}
+DEFINE UNCONFINED FUNCTION frmanagerSrc GIVING String.
+    LET s BE envVar("FRMANAGER_SRC").
+    IF strLength(s) IS EQUAL TO 0 THEN
+        GIVE "frmanager.fr".
+    OTHERWISE
+        GIVE s.
+    END IF.
+END FUNCTION.
 
-fn findQuote(s: String, i: Int) -> Int {
-    if i >= strLength(s) {
-        -1
-    } else if strSlice(s, i, i + 1) == "\"" {
-        i
-    } else {
-        findQuote(s, i + 1)
-    }
-}
+DEFINE UNCONFINED FUNCTION packageDir TAKING pkg AS String GIVING String.
+    GIVE frackagesDir() JOINED WITH "/packages/" JOINED WITH pkg.
+END FUNCTION.
 
-fn shaFromLine(line: String) -> String {
-    let colon = findCharFrom(line, ":", 0);
-    if colon < 0 {
-        ""
-    } else {
-        let q1 = findQuote(line, colon + 1);
-        if q1 < 0 {
-            ""
-        } else {
-            let q2 = findQuote(line, q1 + 1);
-            if q2 < 0 { "" } else { strSlice(line, q1 + 1, q2) }
-        }
-    }
-}
+DEFINE FUNCTION rawBaseUrl GIVING String.
+    GIVE "https://raw.githubusercontent.com/frottle/frackages/main/".
+END FUNCTION.
 
-fn findShaLine(lines: List<String>) -> String {
-    match lines {
-        Nil => "",
-        Cons(l, rest) => if strStartsWith(trim(l), "\"sha\":") {
-            shaFromLine(l)
-        } else {
-            findShaLine(rest)
-        },
-    }
-}
+DEFINE FUNCTION findCharFrom TAKING s AS String AND ch AS String AND start AS Int GIVING Int.
+    IF start IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, start, start PLUS 1) IS EQUAL TO ch THEN
+        GIVE start.
+    OTHERWISE
+        GIVE findCharFrom(s, ch, start PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn shortSha(sha: String) -> String {
-    if strLength(sha) > 7 { strSlice(sha, 0, 7) } else { sha }
-}
+DEFINE FUNCTION findQuote TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, i, i PLUS 1) IS EQUAL TO "\"" THEN
+        GIVE i.
+    OTHERWISE
+        GIVE findQuote(s, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn indexOfSubFrom(s: String, needle: String, start: Int) -> Int {
-    let n = strLength(s);
-    let m = strLength(needle);
-    if start + m > n {
-        -1
-    } else if strSlice(s, start, start + m) == needle {
-        start
-    } else {
-        indexOfSubFrom(s, needle, start + 1)
-    }
-}
+DEFINE FUNCTION shaFromLine TAKING line AS String GIVING String.
+    LET colon BE findCharFrom(line, ":", 0).
+    IF colon IS LESS THAN 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET q1 BE findQuote(line, colon PLUS 1).
+        IF q1 IS LESS THAN 0 THEN
+            GIVE "".
+        OTHERWISE
+            LET q2 BE findQuote(line, q1 PLUS 1).
+            IF q2 IS LESS THAN 0 THEN
+                GIVE "".
+            OTHERWISE
+                GIVE strSlice(line, q1 PLUS 1, q2).
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
 
-fn extractShaFromText(text: String) -> String {
-    let key = indexOfSubFrom(text, "\"sha\"", 0);
-    if key < 0 {
-        ""
-    } else {
-        let colon = findCharFrom(text, ":", key);
-        if colon < 0 {
-            ""
-        } else {
-            let q1 = findQuote(text, colon + 1);
-            if q1 < 0 {
-                ""
-            } else {
-                let q2 = findQuote(text, q1 + 1);
-                if q2 < 0 { "" } else { strSlice(text, q1 + 1, q2) }
-            }
-        }
-    }
-}
+DEFINE FUNCTION findShaLine TAKING lines AS List<String> GIVING String.
+    CONSIDER lines
+        WHEN []
+            GIVE "".
+        WHEN Cons(l, rest)
+            IF strStartsWith(trim(l), "\"sha\":") THEN
+                GIVE shaFromLine(l).
+            OTHERWISE
+                GIVE findShaLine(rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-#[unconfined]
-fn latestSha(repo: String) -> String {
-    let url = "https://api.github.com/repos/" ++ repo ++ "/commits/main";
-    let body = httpRequestUrl("GET", url, "");
-    let sha = extractShaFromText(body);
-    if strLength(sha) == 0 {
-        error("frmanager: could not resolve latest commit for " ++ repo)
-    } else {
-        sha
-    }
-}
+DEFINE FUNCTION shortSha TAKING sha AS String GIVING String.
+    IF strLength(sha) IS GREATER THAN 7 THEN
+        GIVE strSlice(sha, 0, 7).
+    OTHERWISE
+        GIVE sha.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn readVersionFile(path: String) -> String {
-    if pathExists(path) { trim(readFile(path)) } else { "unknown" }
-}
+DEFINE FUNCTION indexOfSubFrom TAKING s AS String AND needle AS String AND start AS Int GIVING Int.
+    LET n BE strLength(s).
+    LET m BE strLength(needle).
+    IF start PLUS m IS GREATER THAN n THEN
+        GIVE NEGATIVE 1.
+    OTHERWISE
+    IF strSlice(s, start, start PLUS m) IS EQUAL TO needle THEN
+        GIVE start.
+    OTHERWISE
+        GIVE indexOfSubFrom(s, needle, start PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
 
-fn versionFile(prefix: String, name: String) -> String {
-    prefix ++ "/share/frottle/." ++ name ++ "-version"
-}
+DEFINE FUNCTION extractShaFromText TAKING text AS String GIVING String.
+    LET key BE indexOfSubFrom(text, "\"sha\"", 0).
+    IF key IS LESS THAN 0 THEN
+        GIVE "".
+    OTHERWISE
+        LET colon BE findCharFrom(text, ":", key).
+        IF colon IS LESS THAN 0 THEN
+            GIVE "".
+        OTHERWISE
+            LET q1 BE findQuote(text, colon PLUS 1).
+            IF q1 IS LESS THAN 0 THEN
+                GIVE "".
+            OTHERWISE
+                LET q2 BE findQuote(text, q1 PLUS 1).
+                IF q2 IS LESS THAN 0 THEN
+                    GIVE "".
+                OTHERWISE
+                    GIVE strSlice(text, q1 PLUS 1, q2).
+                END IF.
+            END IF.
+        END IF.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn frackagesVersion() -> String {
-    readVersionFile(frackagesDir() ++ "/.frackages-version")
-}
+DEFINE UNCONFINED FUNCTION latestSha TAKING repo AS String GIVING String.
+    LET url BE "https://api.github.com/repos/" JOINED WITH repo JOINED WITH "/commits/main".
+    LET body BE httpRequestUrl("GET", url, "").
+    LET sha BE extractShaFromText(body).
+    IF strLength(sha) IS EQUAL TO 0 THEN
+        GIVE error("frmanager: could not resolve latest commit for " JOINED WITH repo).
+    OTHERWISE
+        GIVE sha.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn splitByComma(s: String) -> List<String> {
-    let n = strLength(s);
-    let out = spaceNew(Nil);
-    let current = spaceNew("");
-    let i = spaceNew(0);
-    whileLoop(
-        || spaceRead(i) < n,
-        || {
-            let c = strSlice(s, spaceRead(i), spaceRead(i) + 1);
-            if c == "," {
-                spaceUpdate(out, Cons(trim(spaceRead(current)), spaceRead(out)));
-                spaceUpdate(current, "")
-            } else {
-                spaceUpdate(current, spaceRead(current) ++ c)
-            };
-            spaceUpdate(i, spaceRead(i) + 1)
-        }
-    );
-    if strLength(trim(spaceRead(current))) > 0 {
-        spaceUpdate(out, Cons(trim(spaceRead(current)), spaceRead(out)))
-    } else {
-        ()
-    };
-    reverse(spaceRead(out))
-}
+DEFINE UNCONFINED FUNCTION readVersionFile TAKING path AS String GIVING String.
+    IF pathExists(path) THEN
+        GIVE trim(readFile(path)).
+    OTHERWISE
+        GIVE "unknown".
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn packageFiles(pkg: String) -> List<String> {
-    let manifest = readFile(packageDir(pkg) ++ "/frpackage");
-    let lines = splitLines(manifest);
-    let sources = fieldValue(lines, "sources");
-    if strLength(sources) == 0 {
-        [requireField(lines, "entry", pkg)]
-    } else {
-        splitByComma(sources)
-    }
-}
+DEFINE FUNCTION versionFile TAKING prefix AS String AND name AS String GIVING String.
+    GIVE prefix JOINED WITH "/share/frottle/." JOINED WITH name JOINED WITH "-version".
+END FUNCTION.
 
-#[unconfined]
-fn printUsage() -> Unit {
-    println("frmanager - Frottle package manager");
-    println("usage: frottle run frmanager.fr <command> [package]");
-    println("  install [package]        install frottle, or a package if named");
-    println("  update                   download/update frackages");
-    println("  list                     list packages in the index");
-    println("  info <package>           show a package manifest");
-    println("  build <package>          typecheck/build a package on device");
-    println("  install-package <package> build and install a package");
-    println("  remove <package>         remove an installed package");
-    println("  uninstall                remove frottle + frmanager from prefix");
-    println("  run <package> [args...]  run an installed package");
-    println("  download <url> <dest>    download a file over http/https");
-    println("  search <term>            search package names/descriptions");
-    println("  self-update              update frottle + frmanager from latest commit");
-    println("  check-updates            check GitHub for newer versions");
-    println("  version                  show commit-hash versions");
-    println("  status                   show diff-memory manager state");
-}
+DEFINE UNCONFINED FUNCTION frackagesVersion GIVING String.
+    GIVE readVersionFile(frackagesDir() JOINED WITH "/.frackages-version").
+END FUNCTION.
 
-#[unconfined]
-fn cmdInstall(state: Space<ManagerState>) -> Unit {
-    let prefix = prefixDir();
-    let repo = frottleRepo();
-    let bin = frottleBin();
-    let share = prefix ++ "/share/frottle";
-    mkdir(prefix ++ "/bin");
-    mkdir(share ++ "/lib");
-    mkdir(share ++ "/selfhost");
-    mkdir(share ++ "/packages");
-    copyFile(bin, prefix ++ "/bin/frottle");
-    chmod(prefix ++ "/bin/frottle", 493);
-    copyFile(repo ++ "/lib/prelude.fr", share ++ "/lib/prelude.fr");
-    copyFile(repo ++ "/selfhost/frottle.fr", share ++ "/selfhost/frottle.fr");
-    let mgrDst = share ++ "/frmanager.fr";
-    copyFile(frmanagerSrc(), mgrDst);
-    let launcher = "#!/bin/sh\n"
-        ++ "export FRACKAGES_DIR=\"${FRACKAGES_DIR:-" ++ prefix
-        ++ "/share/frottle/frackages}\"\n"
-        ++ "export FROTTLE_BIN=\"${FROTTLE_BIN:-" ++ prefix ++ "/bin/frottle}\"\n"
-        ++ "export FROTTLE_PATH=\"${FROTTLE_PATH:-" ++ prefix
-        ++ "/share/frottle/packages}\"\n"
-        ++ "exec " ++ prefix ++ "/bin/frottle run " ++ mgrDst ++ " \"$@\"\n";
-    let launcherTmp = prefix ++ "/bin/frmanager.tmp";
-    writeFile(launcherTmp, launcher);
-    copyFile(launcherTmp, prefix ++ "/bin/frmanager");
-    removePath(launcherTmp);
-    chmod(prefix ++ "/bin/frmanager", 493);
-    writeFile(versionFile(prefix, "frottle"), shortSha(latestSha("frottle/frottle")));
-    writeFile(versionFile(prefix, "frmanager"), shortSha(latestSha("frottle/frmanager")));
-    println("installed frottle -> " ++ prefix ++ "/bin/frottle");
-    println("installed frmanager -> " ++ prefix ++ "/bin/frmanager");
-    println("installed runtime -> " ++ share);
-    let cur = spaceRead(state);
-    spaceUpdate(state, ManagerState {
-        builds: cur.builds,
-        installs: cur.installs + 1,
-        lastPackage: "frottle",
-        removals: cur.removals,
-    })
-}
+DEFINE UNCONFINED FUNCTION splitByComma TAKING s AS String GIVING List<String>.
+    LET n BE strLength(s).
+    LET out BE spaceNew(Nil).
+    LET current BE spaceNew("").
+    LET i BE spaceNew(0).
+    PERFORM whileLoop(WITH NOTHING GIVE spaceRead(i) IS LESS THAN n, WITH NOTHING DO LET c BE
+        strSlice(s, spaceRead(i), spaceRead(i) PLUS 1). PERFORM IF c IS EQUAL TO "," THEN DO PERFORM
+        spaceUpdate(out, Cons(trim(spaceRead(current)), spaceRead(out))). GIVE spaceUpdate(current,
+        ""). END DO OTHERWISE DO GIVE spaceUpdate(current, spaceRead(current) JOINED WITH c). END DO
+        END IF. GIVE spaceUpdate(i, spaceRead(i) PLUS 1). END WITH).
+    IF strLength(trim(spaceRead(current))) IS GREATER THAN 0 THEN
+        GIVE spaceUpdate(out, Cons(trim(spaceRead(current)), spaceRead(out))).
+    OTHERWISE
+        GIVE().
+    END IF.
+    GIVE reverse(spaceRead(out)).
+END FUNCTION.
 
-#[unconfined]
-fn fetchPackage(pkg: String, dir: String) -> Unit {
-    if !validPkgName(pkg) {
-        error("frmanager: invalid package name `" ++ pkg ++ "`")
-    } else {
-        ()
-    };
-    let pdir = dir ++ "/packages/" ++ pkg;
-    mkdir(pdir);
-    let base = rawBaseUrl() ++ "packages/" ++ pkg ++ "/";
-    downloadFile(base ++ "frpackage", pdir ++ "/frpackage");
-    let lines = splitLines(readFile(pdir ++ "/frpackage"));
-    validateManifest(pkg, lines);
-    let sources = fieldValue(lines, "sources");
-    let files = if strLength(sources) == 0 {
-        [fieldValue(lines, "entry")]
-    } else {
-        splitByComma(sources)
-    };
-    forEach(
-        |file: String| downloadFile(base ++ file, pdir ++ "/" ++ file),
-        files
-    )
-}
+DEFINE UNCONFINED FUNCTION packageFiles TAKING pkg AS String GIVING List<String>.
+    LET manifest BE readFile(packageDir(pkg) JOINED WITH "/frpackage").
+    LET lines BE splitLines(manifest).
+    LET sources BE fieldValue(lines, "sources").
+    IF strLength(sources) IS EQUAL TO 0 THEN
+        GIVE [requireField(lines, "entry", pkg)].
+    OTHERWISE
+        GIVE splitByComma(sources).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn cmdUpdate() -> Unit {
-    let dir = frackagesDir();
-    mkdir(dir);
-    mkdir(dir ++ "/packages");
-    downloadFile(rawBaseUrl() ++ "index", dir ++ "/index");
-    let lines = splitLines(readFile(dir ++ "/index"));
-    let names = map(
-        |l: String| trim(l),
-        filter(|l: String| strLength(trim(l)) > 0, lines)
-    );
-    forEach(|pkg: String| fetchPackage(pkg, dir), names);
-    writeFile(dir ++ "/.frackages-version", shortSha(latestSha("frottle/frackages")));
-    println("updated frackages in " ++ dir ++ " (" ++ frackagesVersion() ++ ")")
-}
+DEFINE UNCONFINED FUNCTION printUsage GIVING Unit.
+    PERFORM println("frmanager - Frottle package manager").
+    PERFORM println("usage: frottle run frmanager.fr <command> [package]").
+    PERFORM println("  install [package]        install frottle, or a package if named").
+    PERFORM println("  update                   download/update frackages").
+    PERFORM println("  list                     list packages in the index").
+    PERFORM println("  info <package>           show a package manifest").
+    PERFORM println("  build <package>          typecheck/build a package on device").
+    PERFORM println("  install-package <package> build and install a package").
+    PERFORM println("  remove <package>         remove an installed package").
+    PERFORM println("  uninstall                remove frottle + frmanager from prefix").
+    PERFORM println("  run <package> [args...]  run an installed package").
+    PERFORM println("  download <url> <dest>    download a file over http/https").
+    PERFORM println("  search <term>            search package names/descriptions").
+    PERFORM println("  self-update              update frottle + frmanager from latest commit").
+    PERFORM println("  check-updates            check GitHub for newer versions").
+    PERFORM println("  version                  show commit-hash versions").
+    PERFORM println("  status                   show diff-memory manager state").
+END FUNCTION.
 
-#[unconfined]
-fn cmdDownload(url: String, dest: String) -> Unit {
-    downloadFile(url, dest);
-    println("downloaded " ++ url ++ " -> " ++ dest)
-}
+DEFINE UNCONFINED FUNCTION cmdInstall TAKING state AS Space<ManagerState> GIVING Unit.
+    LET prefix BE prefixDir().
+    LET repo BE frottleRepo().
+    LET bin BE frottleBin().
+    LET share BE prefix JOINED WITH "/share/frottle".
+    PERFORM mkdir(prefix JOINED WITH "/bin").
+    PERFORM mkdir(share JOINED WITH "/lib").
+    PERFORM mkdir(share JOINED WITH "/selfhost").
+    PERFORM mkdir(share JOINED WITH "/packages").
+    PERFORM copyFile(bin, prefix JOINED WITH "/bin/frottle").
+    PERFORM chmod(prefix JOINED WITH "/bin/frottle", 493).
+    PERFORM copyFile(repo JOINED WITH "/lib/prelude.fr", share JOINED WITH "/lib/prelude.fr").
+    PERFORM copyFile(repo JOINED WITH "/selfhost/frottle.fr", share JOINED WITH
+        "/selfhost/frottle.fr").
+    LET mgrDst BE share JOINED WITH "/frmanager.fr".
+    PERFORM copyFile(frmanagerSrc(), mgrDst).
+    LET launcher BE "#!/bin/sh\n" JOINED WITH "export FRACKAGES_DIR=\"${FRACKAGES_DIR:-" JOINED WITH
+        prefix JOINED WITH "/share/frottle/frackages}\"\n" JOINED WITH
+        "export FROTTLE_BIN=\"${FROTTLE_BIN:-" JOINED WITH prefix JOINED WITH "/bin/frottle}\"\n"
+        JOINED WITH "export FROTTLE_PATH=\"${FROTTLE_PATH:-" JOINED WITH prefix JOINED WITH
+        "/share/frottle/packages}\"\n" JOINED WITH "exec " JOINED WITH prefix JOINED WITH
+        "/bin/frottle run " JOINED WITH mgrDst JOINED WITH " \"$@\"\n".
+    LET launcherTmp BE prefix JOINED WITH "/bin/frmanager.tmp".
+    PERFORM writeFile(launcherTmp, launcher).
+    PERFORM copyFile(launcherTmp, prefix JOINED WITH "/bin/frmanager").
+    PERFORM removePath(launcherTmp).
+    PERFORM chmod(prefix JOINED WITH "/bin/frmanager", 493).
+    PERFORM writeFile(versionFile(prefix, "frottle"), shortSha(latestSha("frottle/frottle"))).
+    PERFORM writeFile(versionFile(prefix, "frmanager"), shortSha(latestSha("frottle/frmanager"))).
+    PERFORM println("installed frottle -> " JOINED WITH prefix JOINED WITH "/bin/frottle").
+    PERFORM println("installed frmanager -> " JOINED WITH prefix JOINED WITH "/bin/frmanager").
+    PERFORM println("installed runtime -> " JOINED WITH share).
+    LET cur BE spaceRead(state).
+    GIVE spaceUpdate(state, ManagerState WITH builds AS builds OF cur, installs AS installs OF cur
+        PLUS 1, lastPackage AS "frottle", removals AS removals OF cur END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn cmdSearch(term: String) -> Unit {
-    let index = readFile(frackagesDir() ++ "/index");
-    let lines = splitLines(index);
-    let names = map(
-        |l: String| trim(l),
-        filter(|l: String| strLength(trim(l)) > 0 && validPkgName(trim(l)), lines)
-    );
-    forEach(
-        |pkg: String| {
-            let manifest = readFile(packageDir(pkg) ++ "/frpackage");
-            let fields = splitLines(manifest);
-            let desc = fieldValue(fields, "description");
-            if strContains(pkg, term) || strContains(desc, term) {
-                println(pkg ++ " " ++ frackagesVersion() ++ " - " ++ desc)
-            } else {
-                ()
-            }
-        },
-        names
-    )
-}
+DEFINE UNCONFINED FUNCTION fetchPackage TAKING pkg AS String AND dir AS String GIVING Unit.
+    IF NOT validPkgName(pkg) THEN
+        GIVE error("frmanager: invalid package name `" JOINED WITH pkg JOINED WITH "`").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET pdir BE dir JOINED WITH "/packages/" JOINED WITH pkg.
+    PERFORM mkdir(pdir).
+    LET base BE rawBaseUrl() JOINED WITH "packages/" JOINED WITH pkg JOINED WITH "/".
+    PERFORM downloadFile(base JOINED WITH "frpackage", pdir JOINED WITH "/frpackage").
+    LET lines BE splitLines(readFile(pdir JOINED WITH "/frpackage")).
+    PERFORM validateManifest(pkg, lines).
+    LET sources BE fieldValue(lines, "sources").
+    LET files BE IF strLength(sources) IS EQUAL TO 0 THEN DO GIVE [fieldValue(lines, "entry")]. END
+        DO OTHERWISE DO GIVE splitByComma(sources). END DO END IF.
+    GIVE forEach(WITH file AS String GIVE downloadFile(base JOINED WITH file, pdir JOINED WITH "/"
+        JOINED WITH file), files).
+END FUNCTION.
 
-#[unconfined]
-fn cmdList() -> Unit {
-    let index = readFile(frackagesDir() ++ "/index");
-    let lines = splitLines(index);
-    let names = map(
-        |l: String| trim(l),
-        filter(|l: String| strLength(trim(l)) > 0 && validPkgName(trim(l)), lines)
-    );
-    forEach(
-        |pkg: String| {
-            let manifest = readFile(packageDir(pkg) ++ "/frpackage");
-            let fields = splitLines(manifest);
-            let ver = frackagesVersion();
-            let desc = fieldValue(fields, "description");
-            println(pkg ++ " " ++ ver ++ " - " ++ desc)
-        },
-        names
-    )
-}
+DEFINE UNCONFINED FUNCTION cmdUpdate GIVING Unit.
+    LET dir BE frackagesDir().
+    PERFORM mkdir(dir).
+    PERFORM mkdir(dir JOINED WITH "/packages").
+    PERFORM downloadFile(rawBaseUrl() JOINED WITH "index", dir JOINED WITH "/index").
+    LET lines BE splitLines(readFile(dir JOINED WITH "/index")).
+    LET names BE map(WITH l AS String GIVE trim(l), filter(WITH l AS String GIVE strLength(trim(l))
+        IS GREATER THAN 0, lines)).
+    PERFORM forEach(WITH pkg AS String GIVE fetchPackage(pkg, dir), names).
+    PERFORM writeFile(dir JOINED WITH "/.frackages-version", shortSha(latestSha(
+        "frottle/frackages"))).
+    GIVE println("updated frackages in " JOINED WITH dir JOINED WITH " (" JOINED WITH
+        frackagesVersion() JOINED WITH ")").
+END FUNCTION.
 
-#[unconfined]
-fn cmdInfo(pkg: String) -> Unit {
-    if !validPkgName(pkg) {
-        error("frmanager: invalid package name `" ++ pkg ++ "`")
-    } else {
-        ()
-    };
-    println(readFile(packageDir(pkg) ++ "/frpackage"))
-}
+DEFINE UNCONFINED FUNCTION cmdDownload TAKING url AS String AND dest AS String GIVING Unit.
+    PERFORM downloadFile(url, dest).
+    GIVE println("downloaded " JOINED WITH url JOINED WITH " -> " JOINED WITH dest).
+END FUNCTION.
 
-#[unconfined]
-fn validateManifest(pkg: String, lines: List<String>) -> Unit {
-    if !validPkgName(pkg) {
-        error("frmanager: invalid package name `" ++ pkg ++ "`")
-    } else {
-        ()
-    };
-    let name = requireField(lines, "name", pkg);
-    if name != pkg {
-        error("manifest name `" ++ name ++ "` does not match package `" ++ pkg ++ "`")
-    } else {
-        ()
-    };
-    let license = requireField(lines, "license", pkg);
-    if !strStartsWith(license, "AGPL-3.0") {
-        error("package `" ++ pkg ++ "` must be AGPL-3.0 licensed, found `" ++ license ++ "`")
-    } else {
-        ()
-    };
-    let entry = requireField(lines, "entry", pkg);
-    if !safeRelPath(entry) {
-        error("package `" ++ pkg ++ "` has invalid entry path")
-    } else {
-        ()
-    };
-    let sources = fieldValue(lines, "sources");
-    if strLength(sources) > 0 {
-        forEach(
-            |src: String| if !safeRelPath(src) {
-                error("package `" ++ pkg ++ "` has invalid source path")
-            } else {
-                ()
-            },
-            splitByComma(sources)
-        )
-    } else {
-        ()
-    };
-    let deps = fieldValue(lines, "deps");
-    if strLength(deps) > 0 {
-        forEach(
-            |dep: String| if !validPkgName(dep) {
-                error("package `" ++ pkg ++ "` has invalid dependency name")
-            } else {
-                ()
-            },
-            splitByComma(deps)
-        )
-    } else {
-        ()
-    }
-}
+DEFINE UNCONFINED FUNCTION cmdSearch TAKING term AS String GIVING Unit.
+    LET index BE readFile(frackagesDir() JOINED WITH "/index").
+    LET lines BE splitLines(index).
+    LET names BE map(WITH l AS String GIVE trim(l), filter(WITH l AS String GIVE strLength(trim(l))
+        IS GREATER THAN 0 AND validPkgName(trim(l)), lines)).
+    GIVE forEach(WITH pkg AS String DO LET manifest BE readFile(packageDir(pkg) JOINED WITH
+        "/frpackage"). LET fields BE splitLines(manifest). LET desc BE fieldValue(fields,
+        "description"). GIVE IF strContains(pkg, term) OR strContains(desc, term) THEN DO GIVE
+        println(pkg JOINED WITH " " JOINED WITH frackagesVersion() JOINED WITH " - " JOINED WITH
+        desc). END DO OTHERWISE DO GIVE(). END DO END IF. END WITH, names).
+END FUNCTION.
 
-#[unconfined]
-fn cmdBuild(pkg: String, state: Space<ManagerState>) -> Unit {
-    if !validPkgName(pkg) {
-        error("frmanager: invalid package name `" ++ pkg ++ "`")
-    } else {
-        ()
-    };
-    let manifest = readFile(packageDir(pkg) ++ "/frpackage");
-    let lines = splitLines(manifest);
-    validateManifest(pkg, lines);
-    let entry = fieldValue(lines, "entry");
-    let entryPath = packageDir(pkg) ++ "/" ++ entry;
-    checkFile(entryPath);
-    println("built " ++ pkg ++ " " ++ frackagesVersion());
-    let cur = spaceRead(state);
-    spaceUpdate(state, ManagerState {
-        builds: cur.builds + 1,
-        installs: cur.installs,
-        lastPackage: pkg,
-        removals: cur.removals,
-    })
-}
+DEFINE UNCONFINED FUNCTION cmdList GIVING Unit.
+    LET index BE readFile(frackagesDir() JOINED WITH "/index").
+    LET lines BE splitLines(index).
+    LET names BE map(WITH l AS String GIVE trim(l), filter(WITH l AS String GIVE strLength(trim(l))
+        IS GREATER THAN 0 AND validPkgName(trim(l)), lines)).
+    GIVE forEach(WITH pkg AS String DO LET manifest BE readFile(packageDir(pkg) JOINED WITH
+        "/frpackage"). LET fields BE splitLines(manifest). LET ver BE frackagesVersion(). LET desc
+        BE fieldValue(fields, "description"). GIVE println(pkg JOINED WITH " " JOINED WITH ver
+        JOINED WITH " - " JOINED WITH desc). END WITH, names).
+END FUNCTION.
 
-#[unconfined]
-fn installPkg(pkg: String, state: Space<ManagerState>, visited: Space<List<String>>) -> Unit {
-    if !validPkgName(pkg) {
-        error("frmanager: invalid package name `" ++ pkg ++ "`")
-    } else {
-        ()
-    };
-    if elem(pkg, spaceRead(visited)) {
-        ()
-    } else {
-        spaceUpdate(visited, Cons(pkg, spaceRead(visited)));
-        cmdBuild(pkg, state);
-        let manifest = readFile(packageDir(pkg) ++ "/frpackage");
-        let lines = splitLines(manifest);
-        let deps = fieldValue(lines, "deps");
-        forEach(|dep: String| installPkg(dep, state, visited), splitByComma(deps));
-        let dest = prefixDir() ++ "/share/frottle/packages/" ++ pkg;
-        mkdir(dest);
-        let files = packageFiles(pkg);
-        forEach(
-            |file: String| {
-                let src = packageDir(pkg) ++ "/" ++ file;
-                let dst = dest ++ "/" ++ file;
-                copyFile(src, dst);
-                ()
-            },
-            files
-        );
-        copyFile(packageDir(pkg) ++ "/frpackage", dest ++ "/frpackage");
-        println("installed package " ++ pkg ++ " -> " ++ dest);
-        let cur = spaceRead(state);
-        spaceUpdate(state, ManagerState {
-            builds: cur.builds,
-            installs: cur.installs + 1,
-            lastPackage: pkg,
-            removals: cur.removals,
-        })
-    }
-}
+DEFINE UNCONFINED FUNCTION cmdInfo TAKING pkg AS String GIVING Unit.
+    IF NOT validPkgName(pkg) THEN
+        GIVE error("frmanager: invalid package name `" JOINED WITH pkg JOINED WITH "`").
+    OTHERWISE
+        GIVE().
+    END IF.
+    GIVE println(readFile(packageDir(pkg) JOINED WITH "/frpackage")).
+END FUNCTION.
 
-#[unconfined]
-fn cmdRemovePackage(pkg: String, state: Space<ManagerState>) -> Unit {
-    if !validPkgName(pkg) {
-        error("frmanager: invalid package name `" ++ pkg ++ "`")
-    } else {
-        ()
-    };
-    let p1 = prefixDir() ++ "/share/frottle/packages/" ++ pkg;
-    let p2 = "/usr/local/share/frottle/packages/" ++ pkg;
-    let target = if pathExists(p1) {
-        p1
-    } else if pathExists(p2) {
-        p2
-    } else {
-        error("frmanager: package `" ++ pkg ++ "` is not installed")
-    };
-    removePath(target);
-    println("removed package " ++ pkg ++ " from " ++ target);
-    let cur = spaceRead(state);
-    spaceUpdate(state, ManagerState {
-        builds: cur.builds,
-        installs: cur.installs,
-        lastPackage: pkg,
-        removals: cur.removals + 1,
-    })
-}
+DEFINE UNCONFINED FUNCTION validateManifest TAKING pkg AS String AND lines AS List<String> GIVING
+    Unit.
+    IF NOT validPkgName(pkg) THEN
+        GIVE error("frmanager: invalid package name `" JOINED WITH pkg JOINED WITH "`").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET name BE requireField(lines, "name", pkg).
+    IF name IS NOT EQUAL TO pkg THEN
+        GIVE error("manifest name `" JOINED WITH name JOINED WITH "` does not match package `"
+            JOINED WITH pkg JOINED WITH "`").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET license BE requireField(lines, "license", pkg).
+    IF NOT strStartsWith(license, "AGPL-3.0") THEN
+        GIVE error("package `" JOINED WITH pkg JOINED WITH "` must be AGPL-3.0 licensed, found `"
+            JOINED WITH license JOINED WITH "`").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET entry BE requireField(lines, "entry", pkg).
+    IF NOT safeRelPath(entry) THEN
+        GIVE error("package `" JOINED WITH pkg JOINED WITH "` has invalid entry path").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET sources BE fieldValue(lines, "sources").
+    IF strLength(sources) IS GREATER THAN 0 THEN
+        GIVE forEach(WITH src AS String GIVE IF NOT safeRelPath(src) THEN DO GIVE error("package `"
+            JOINED WITH pkg JOINED WITH "` has invalid source path"). END DO OTHERWISE DO GIVE().
+            END DO END IF, splitByComma(sources)).
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET deps BE fieldValue(lines, "deps").
+    IF strLength(deps) IS GREATER THAN 0 THEN
+        GIVE forEach(WITH dep AS String GIVE IF NOT validPkgName(dep) THEN DO GIVE error("package `"
+            JOINED WITH pkg JOINED WITH "` has invalid dependency name"). END DO OTHERWISE DO
+            GIVE(). END DO END IF, splitByComma(deps)).
+    OTHERWISE
+        GIVE().
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn cmdUninstall(state: Space<ManagerState>) -> Unit {
-    let prefix = prefixDir();
-    let bin1 = prefix ++ "/bin/frottle";
-    let bin2 = prefix ++ "/bin/frmanager";
-    let share = prefix ++ "/share/frottle";
-    if pathExists(bin2) {
-        removePath(bin2);
-        ()
-    } else {
-        ()
-    };
-    if pathExists(bin1) {
-        removePath(bin1);
-        ()
-    } else {
-        ()
-    };
-    if pathExists(share) {
-        removePath(share);
-        ()
-    } else {
-        ()
-    };
-    println("uninstalled frottle and frmanager from " ++ prefix);
-    let cur = spaceRead(state);
-    spaceUpdate(state, ManagerState {
-        builds: cur.builds,
-        installs: cur.installs,
-        lastPackage: "frottle",
-        removals: cur.removals + 1,
-    })
-}
+DEFINE UNCONFINED FUNCTION cmdBuild TAKING pkg AS String AND state AS Space<ManagerState> GIVING
+    Unit.
+    IF NOT validPkgName(pkg) THEN
+        GIVE error("frmanager: invalid package name `" JOINED WITH pkg JOINED WITH "`").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET manifest BE readFile(packageDir(pkg) JOINED WITH "/frpackage").
+    LET lines BE splitLines(manifest).
+    PERFORM validateManifest(pkg, lines).
+    LET entry BE fieldValue(lines, "entry").
+    LET entryPath BE packageDir(pkg) JOINED WITH "/" JOINED WITH entry.
+    PERFORM checkFile(entryPath).
+    PERFORM println("built " JOINED WITH pkg JOINED WITH " " JOINED WITH frackagesVersion()).
+    LET cur BE spaceRead(state).
+    GIVE spaceUpdate(state, ManagerState WITH builds AS builds OF cur PLUS 1, installs AS installs
+        OF cur, lastPackage AS pkg, removals AS removals OF cur END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn cmdInstallPackage(pkg: String, state: Space<ManagerState>) -> Unit {
-    let visited: Space<List<String>> = spaceNew(Nil);
-    installPkg(pkg, state, visited)
-}
+DEFINE UNCONFINED FUNCTION installPkg TAKING pkg AS String AND state AS Space<ManagerState> AND
+    visited AS Space<List<String>> GIVING Unit.
+    IF NOT validPkgName(pkg) THEN
+        GIVE error("frmanager: invalid package name `" JOINED WITH pkg JOINED WITH "`").
+    OTHERWISE
+        GIVE().
+    END IF.
+    IF elem(pkg, spaceRead(visited)) THEN
+        GIVE().
+    OTHERWISE
+        PERFORM spaceUpdate(visited, Cons(pkg, spaceRead(visited))).
+        PERFORM cmdBuild(pkg, state).
+        LET manifest BE readFile(packageDir(pkg) JOINED WITH "/frpackage").
+        LET lines BE splitLines(manifest).
+        LET deps BE fieldValue(lines, "deps").
+        PERFORM forEach(WITH dep AS String GIVE installPkg(dep, state, visited), splitByComma(
+            deps)).
+        LET dest BE prefixDir() JOINED WITH "/share/frottle/packages/" JOINED WITH pkg.
+        PERFORM mkdir(dest).
+        LET files BE packageFiles(pkg).
+        PERFORM forEach(WITH file AS String DO LET src BE packageDir(pkg) JOINED WITH "/"
+            JOINED WITH file. LET dst BE dest JOINED WITH "/" JOINED WITH file. PERFORM copyFile(
+            src, dst). GIVE(). END WITH, files).
+        PERFORM copyFile(packageDir(pkg) JOINED WITH "/frpackage", dest JOINED WITH "/frpackage").
+        PERFORM println("installed package " JOINED WITH pkg JOINED WITH " -> " JOINED WITH dest).
+        LET cur BE spaceRead(state).
+        GIVE spaceUpdate(state, ManagerState WITH builds AS builds OF cur, installs AS installs OF
+            cur PLUS 1, lastPackage AS pkg, removals AS removals OF cur END WITH).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn installedPackageDir(pkg: String) -> String {
-    if !validPkgName(pkg) {
-        error("frmanager: invalid package name `" ++ pkg ++ "`")
-    } else {
-        ()
-    };
-    let p1 = prefixDir() ++ "/share/frottle/packages/" ++ pkg;
-    if pathExists(p1 ++ "/frpackage") {
-        p1
-    } else {
-        let p2 = "/usr/local/share/frottle/packages/" ++ pkg;
-        if pathExists(p2 ++ "/frpackage") {
-            p2
-        } else {
-            error("frmanager: package `" ++ pkg ++ "` is not installed")
-        }
-    }
-}
+DEFINE UNCONFINED FUNCTION cmdRemovePackage TAKING pkg AS String AND state AS Space<ManagerState>
+    GIVING Unit.
+    IF NOT validPkgName(pkg) THEN
+        GIVE error("frmanager: invalid package name `" JOINED WITH pkg JOINED WITH "`").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET p1 BE prefixDir() JOINED WITH "/share/frottle/packages/" JOINED WITH pkg.
+    LET p2 BE "/usr/local/share/frottle/packages/" JOINED WITH pkg.
+    LET target BE IF pathExists(p1) THEN DO GIVE p1. END DO OTHERWISE IF pathExists(p2) THEN DO GIVE
+        p2. END DO OTHERWISE DO GIVE error("frmanager: package `" JOINED WITH pkg JOINED WITH
+        "` is not installed"). END DO END IF END IF.
+    PERFORM removePath(target).
+    PERFORM println("removed package " JOINED WITH pkg JOINED WITH " from " JOINED WITH target).
+    LET cur BE spaceRead(state).
+    GIVE spaceUpdate(state, ManagerState WITH builds AS builds OF cur, installs AS installs OF cur,
+        lastPackage AS pkg, removals AS removals OF cur PLUS 1 END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn cmdRun(pkg: String, args: List<String>) -> Unit {
-    let dir = installedPackageDir(pkg);
-    let lines = splitLines(readFile(dir ++ "/frpackage"));
-    validateManifest(pkg, lines);
-    let entry = fieldValue(lines, "entry");
-    runFile(dir ++ "/" ++ entry, args);
-    ()
-}
+DEFINE UNCONFINED FUNCTION cmdUninstall TAKING state AS Space<ManagerState> GIVING Unit.
+    LET prefix BE prefixDir().
+    LET bin1 BE prefix JOINED WITH "/bin/frottle".
+    LET bin2 BE prefix JOINED WITH "/bin/frmanager".
+    LET share BE prefix JOINED WITH "/share/frottle".
+    IF pathExists(bin2) THEN
+        PERFORM removePath(bin2).
+        GIVE().
+    OTHERWISE
+        GIVE().
+    END IF.
+    IF pathExists(bin1) THEN
+        PERFORM removePath(bin1).
+        GIVE().
+    OTHERWISE
+        GIVE().
+    END IF.
+    IF pathExists(share) THEN
+        PERFORM removePath(share).
+        GIVE().
+    OTHERWISE
+        GIVE().
+    END IF.
+    PERFORM println("uninstalled frottle and frmanager from " JOINED WITH prefix).
+    LET cur BE spaceRead(state).
+    GIVE spaceUpdate(state, ManagerState WITH builds AS builds OF cur, installs AS installs OF cur,
+        lastPackage AS "frottle", removals AS removals OF cur PLUS 1 END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn cmdSelfUpdate(state: Space<ManagerState>) -> Unit {
-    let prefix = prefixDir();
-    let share = prefix ++ "/share/frottle";
-    mkdir(prefix ++ "/bin");
-    mkdir(share ++ "/lib");
-    mkdir(share ++ "/selfhost");
-    let fSha = latestSha("frottle/frottle");
-    let mSha = latestSha("frottle/frmanager");
-    let base = "https://raw.githubusercontent.com/frottle/";
-    let fBase = base ++ "frottle/" ++ fSha ++ "/";
-    downloadFile(fBase ++ "bootstrap/frottle-seed", share ++ "/frottle-seed.new");
-    downloadFile(fBase ++ "lib/prelude.fr", share ++ "/lib/prelude.fr.new");
-    downloadFile(fBase ++ "selfhost/frottle.fr", share ++ "/selfhost/frottle.fr.new");
-    let mUrl = base ++ "frmanager/" ++ mSha ++ "/frmanager.fr";
-    downloadFile(mUrl, share ++ "/frmanager.fr.new");
-    copyFile(share ++ "/frottle-seed.new", prefix ++ "/bin/frottle");
-    chmod(prefix ++ "/bin/frottle", 493);
-    copyFile(share ++ "/lib/prelude.fr.new", share ++ "/lib/prelude.fr");
-    copyFile(share ++ "/selfhost/frottle.fr.new", share ++ "/selfhost/frottle.fr");
-    copyFile(share ++ "/frmanager.fr.new", share ++ "/frmanager.fr");
-    removePath(share ++ "/frottle-seed.new");
-    removePath(share ++ "/lib/prelude.fr.new");
-    removePath(share ++ "/selfhost/frottle.fr.new");
-    removePath(share ++ "/frmanager.fr.new");
-    writeFile(versionFile(prefix, "frottle"), shortSha(fSha));
-    writeFile(versionFile(prefix, "frmanager"), shortSha(mSha));
-    println("self-updated frottle " ++ shortSha(fSha) ++ " and frmanager " ++ shortSha(mSha));
-    let cur = spaceRead(state);
-    spaceUpdate(state, ManagerState {
-        builds: cur.builds,
-        installs: cur.installs + 1,
-        lastPackage: "self-update",
-        removals: cur.removals,
-    })
-}
+DEFINE UNCONFINED FUNCTION cmdInstallPackage TAKING pkg AS String AND state AS Space<ManagerState>
+    GIVING Unit.
+    LET visited AS Space<List<String>> BE spaceNew(Nil).
+    GIVE installPkg(pkg, state, visited).
+END FUNCTION.
 
-#[unconfined]
-fn cmdVersion() -> Unit {
-    let prefix = prefixDir();
-    println("frmanager " ++ readVersionFile(versionFile(prefix, "frmanager")));
-    println("frottle " ++ readVersionFile(versionFile(prefix, "frottle")));
-    println("frackages " ++ frackagesVersion())
-}
+DEFINE UNCONFINED FUNCTION installedPackageDir TAKING pkg AS String GIVING String.
+    IF NOT validPkgName(pkg) THEN
+        GIVE error("frmanager: invalid package name `" JOINED WITH pkg JOINED WITH "`").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET p1 BE prefixDir() JOINED WITH "/share/frottle/packages/" JOINED WITH pkg.
+    IF pathExists(p1 JOINED WITH "/frpackage") THEN
+        GIVE p1.
+    OTHERWISE
+        LET p2 BE "/usr/local/share/frottle/packages/" JOINED WITH pkg.
+        IF pathExists(p2 JOINED WITH "/frpackage") THEN
+            GIVE p2.
+        OTHERWISE
+            GIVE error("frmanager: package `" JOINED WITH pkg JOINED WITH "` is not installed").
+        END IF.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn checkUpdates() -> Unit {
-    let prefix = prefixDir();
-    let curM = readVersionFile(versionFile(prefix, "frmanager"));
-    let latestM = shortSha(latestSha("frottle/frmanager"));
-    if strLength(curM) > 0 && curM != "unknown" && curM != latestM {
-        println("frmanager: new version " ++ latestM ++ " available (installed "
-            ++ curM ++ "); run `frmanager self-update`")
-    } else {
-        ()
-    };
-    let curF = frackagesVersion();
-    let latestF = shortSha(latestSha("frottle/frackages"));
-    if strLength(curF) > 0 && curF != "unknown" && curF != latestF {
-        println("frmanager: new frackages " ++ latestF ++ " available (installed "
-            ++ curF ++ "); run `frmanager update`")
-    } else {
-        ()
-    }
-}
+DEFINE UNCONFINED FUNCTION cmdRun TAKING pkg AS String AND args AS List<String> GIVING Unit.
+    LET dir BE installedPackageDir(pkg).
+    LET lines BE splitLines(readFile(dir JOINED WITH "/frpackage")).
+    PERFORM validateManifest(pkg, lines).
+    LET entry BE fieldValue(lines, "entry").
+    PERFORM runFile(dir JOINED WITH "/" JOINED WITH entry, args).
+    GIVE().
+END FUNCTION.
 
-#[unconfined]
-fn cmdStatus(state: Space<ManagerState>) -> Unit {
-    println(show(spaceRead(state)));
-    println(memoryStats(()))
-}
+DEFINE UNCONFINED FUNCTION cmdSelfUpdate TAKING state AS Space<ManagerState> GIVING Unit.
+    LET prefix BE prefixDir().
+    LET share BE prefix JOINED WITH "/share/frottle".
+    PERFORM mkdir(prefix JOINED WITH "/bin").
+    PERFORM mkdir(share JOINED WITH "/lib").
+    PERFORM mkdir(share JOINED WITH "/selfhost").
+    LET fSha BE latestSha("frottle/frottle").
+    LET mSha BE latestSha("frottle/frmanager").
+    LET base BE "https://raw.githubusercontent.com/frottle/".
+    LET fBase BE base JOINED WITH "frottle/" JOINED WITH fSha JOINED WITH "/".
+    PERFORM downloadFile(fBase JOINED WITH "bootstrap/frottle-seed", share JOINED WITH
+        "/frottle-seed.new").
+    PERFORM downloadFile(fBase JOINED WITH "lib/prelude.fr", share JOINED WITH
+        "/lib/prelude.fr.new").
+    PERFORM downloadFile(fBase JOINED WITH "selfhost/frottle.fr", share JOINED WITH
+        "/selfhost/frottle.fr.new").
+    LET mUrl BE base JOINED WITH "frmanager/" JOINED WITH mSha JOINED WITH "/frmanager.fr".
+    PERFORM downloadFile(mUrl, share JOINED WITH "/frmanager.fr.new").
+    PERFORM copyFile(share JOINED WITH "/frottle-seed.new", prefix JOINED WITH "/bin/frottle").
+    PERFORM chmod(prefix JOINED WITH "/bin/frottle", 493).
+    PERFORM copyFile(share JOINED WITH "/lib/prelude.fr.new", share JOINED WITH "/lib/prelude.fr").
+    PERFORM copyFile(share JOINED WITH "/selfhost/frottle.fr.new", share JOINED WITH
+        "/selfhost/frottle.fr").
+    PERFORM copyFile(share JOINED WITH "/frmanager.fr.new", share JOINED WITH "/frmanager.fr").
+    PERFORM removePath(share JOINED WITH "/frottle-seed.new").
+    PERFORM removePath(share JOINED WITH "/lib/prelude.fr.new").
+    PERFORM removePath(share JOINED WITH "/selfhost/frottle.fr.new").
+    PERFORM removePath(share JOINED WITH "/frmanager.fr.new").
+    PERFORM writeFile(versionFile(prefix, "frottle"), shortSha(fSha)).
+    PERFORM writeFile(versionFile(prefix, "frmanager"), shortSha(mSha)).
+    PERFORM println("self-updated frottle " JOINED WITH shortSha(fSha) JOINED WITH " and frmanager "
+        JOINED WITH shortSha(mSha)).
+    LET cur BE spaceRead(state).
+    GIVE spaceUpdate(state, ManagerState WITH builds AS builds OF cur, installs AS installs OF cur
+        PLUS 1, lastPackage AS "self-update", removals AS removals OF cur END WITH).
+END FUNCTION.
 
-#[unconfined]
-fn dispatch1(cmd: String, args: List<String>, state: Space<ManagerState>) -> Bool {
-    if cmd == "install" {
-        match args {
-            Cons(pkg, _) => cmdInstallPackage(pkg, state),
-            Nil => cmdInstall(state),
-        };
-        true
-    } else if cmd == "update" {
-        cmdUpdate();
-        true
-    } else if cmd == "list" {
-        cmdList();
-        true
-    } else if cmd == "info" {
-        match args {
-            Cons(pkg, _) => cmdInfo(pkg),
-            Nil => error("frmanager: info requires a package name"),
-        };
-        true
-    } else {
-        false
-    }
-}
+DEFINE UNCONFINED FUNCTION cmdVersion GIVING Unit.
+    LET prefix BE prefixDir().
+    PERFORM println("frmanager " JOINED WITH readVersionFile(versionFile(prefix, "frmanager"))).
+    PERFORM println("frottle " JOINED WITH readVersionFile(versionFile(prefix, "frottle"))).
+    GIVE println("frackages " JOINED WITH frackagesVersion()).
+END FUNCTION.
 
-#[unconfined]
-fn dispatch2(cmd: String, args: List<String>, state: Space<ManagerState>) -> Bool {
-    if cmd == "build" {
-        match args {
-            Cons(pkg, _) => cmdBuild(pkg, state),
-            Nil => error("frmanager: build requires a package name"),
-        };
-        true
-    } else if cmd == "install-package" || cmd == "add" {
-        match args {
-            Cons(pkg, _) => cmdInstallPackage(pkg, state),
-            Nil => error("frmanager: install-package requires a package name"),
-        };
-        true
-    } else if cmd == "remove" || cmd == "remove-package" || cmd == "uninstall-package" {
-        match args {
-            Cons(pkg, _) => cmdRemovePackage(pkg, state),
-            Nil => error("frmanager: remove requires a package name"),
-        };
-        true
-    } else {
-        false
-    }
-}
+DEFINE UNCONFINED FUNCTION checkUpdates GIVING Unit.
+    LET prefix BE prefixDir().
+    LET curM BE readVersionFile(versionFile(prefix, "frmanager")).
+    LET latestM BE shortSha(latestSha("frottle/frmanager")).
+    IF strLength(curM) IS GREATER THAN 0 AND curM IS NOT EQUAL TO "unknown" AND curM IS NOT EQUAL TO
+        latestM THEN
+        GIVE println("frmanager: new version " JOINED WITH latestM JOINED WITH
+            " available (installed " JOINED WITH curM JOINED WITH "); run `frmanager self-update`").
+    OTHERWISE
+        GIVE().
+    END IF.
+    LET curF BE frackagesVersion().
+    LET latestF BE shortSha(latestSha("frottle/frackages")).
+    IF strLength(curF) IS GREATER THAN 0 AND curF IS NOT EQUAL TO "unknown" AND curF IS NOT EQUAL TO
+        latestF THEN
+        GIVE println("frmanager: new frackages " JOINED WITH latestF JOINED WITH
+            " available (installed " JOINED WITH curF JOINED WITH "); run `frmanager update`").
+    OTHERWISE
+        GIVE().
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn dispatch3(cmd: String, args: List<String>, state: Space<ManagerState>) -> Bool {
-    if cmd == "uninstall" || cmd == "remove-frottle" || cmd == "self-remove" {
-        cmdUninstall(state);
-        true
-    } else if cmd == "run" {
-        match args {
-            Cons(pkg, rest) => cmdRun(pkg, rest),
-            Nil => error("frmanager: run requires a package name"),
-        };
-        true
-    } else if cmd == "download" || cmd == "fetch" {
-        match args {
-            Cons(url, Cons(dest, _)) => cmdDownload(url, dest),
-            _ => error("frmanager: download requires <url> <dest>"),
-        };
-        true
-    } else {
-        false
-    }
-}
+DEFINE UNCONFINED FUNCTION cmdStatus TAKING state AS Space<ManagerState> GIVING Unit.
+    PERFORM println(show(spaceRead(state))).
+    GIVE println(memoryStats()).
+END FUNCTION.
 
-#[unconfined]
-fn dispatch4(cmd: String, args: List<String>, state: Space<ManagerState>) -> Bool {
-    if cmd == "search" {
-        match args {
-            Cons(term, _) => cmdSearch(term),
-            Nil => error("frmanager: search requires a term"),
-        };
-        true
-    } else if cmd == "self-update" || cmd == "update-self" || cmd == "upgrade" {
-        cmdSelfUpdate(state);
-        true
-    } else if cmd == "version" || cmd == "--version" || cmd == "-V" {
-        cmdVersion();
-        true
-    } else if cmd == "check-updates" {
-        checkUpdates();
-        true
-    } else if cmd == "status" {
-        cmdStatus(state);
-        true
-    } else if cmd == "help" || cmd == "--help" || cmd == "-h" {
-        printUsage();
-        true
-    } else {
-        false
-    }
-}
+DEFINE UNCONFINED FUNCTION dispatch1 TAKING cmd AS String AND args AS List<String> AND state AS
+    Space<ManagerState> GIVING Bool.
+    IF cmd IS EQUAL TO "install" THEN
+        CONSIDER args
+            WHEN Cons(pkg, ANY)
+                GIVE cmdInstallPackage(pkg, state).
+            WHEN []
+                GIVE cmdInstall(state).
+        END CONSIDER.
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "update" THEN
+        PERFORM cmdUpdate().
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "list" THEN
+        PERFORM cmdList().
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "info" THEN
+        CONSIDER args
+            WHEN Cons(pkg, ANY)
+                GIVE cmdInfo(pkg).
+            WHEN []
+                GIVE error("frmanager: info requires a package name").
+        END CONSIDER.
+        GIVE TRUE.
+    OTHERWISE
+        GIVE FALSE.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn dispatch(cmd: String, args: List<String>, state: Space<ManagerState>) -> Unit {
-    if dispatch1(cmd, args, state) {
-        ()
-    } else if dispatch2(cmd, args, state) {
-        ()
-    } else if dispatch3(cmd, args, state) {
-        ()
-    } else if dispatch4(cmd, args, state) {
-        ()
-    } else {
-        error("frmanager: unknown command `" ++ cmd ++ "`")
-    }
-}
+DEFINE UNCONFINED FUNCTION dispatch2 TAKING cmd AS String AND args AS List<String> AND state AS
+    Space<ManagerState> GIVING Bool.
+    IF cmd IS EQUAL TO "build" THEN
+        CONSIDER args
+            WHEN Cons(pkg, ANY)
+                GIVE cmdBuild(pkg, state).
+            WHEN []
+                GIVE error("frmanager: build requires a package name").
+        END CONSIDER.
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "install-package" OR cmd IS EQUAL TO "add" THEN
+        CONSIDER args
+            WHEN Cons(pkg, ANY)
+                GIVE cmdInstallPackage(pkg, state).
+            WHEN []
+                GIVE error("frmanager: install-package requires a package name").
+        END CONSIDER.
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "remove" OR cmd IS EQUAL TO "remove-package" OR cmd IS EQUAL TO
+        "uninstall-package" THEN
+        CONSIDER args
+            WHEN Cons(pkg, ANY)
+                GIVE cmdRemovePackage(pkg, state).
+            WHEN []
+                GIVE error("frmanager: remove requires a package name").
+        END CONSIDER.
+        GIVE TRUE.
+    OTHERWISE
+        GIVE FALSE.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn collectArgs(i: Int, n: Int) -> List<String> {
-    if i >= n {
-        Nil
-    } else {
-        Cons(argAt(i), collectArgs(i + 1, n))
-    }
-}
+DEFINE UNCONFINED FUNCTION dispatch3 TAKING cmd AS String AND args AS List<String> AND state AS
+    Space<ManagerState> GIVING Bool.
+    IF cmd IS EQUAL TO "uninstall" OR cmd IS EQUAL TO "remove-frottle" OR cmd IS EQUAL TO
+        "self-remove" THEN
+        PERFORM cmdUninstall(state).
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "run" THEN
+        CONSIDER args
+            WHEN Cons(pkg, rest)
+                GIVE cmdRun(pkg, rest).
+            WHEN []
+                GIVE error("frmanager: run requires a package name").
+        END CONSIDER.
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "download" OR cmd IS EQUAL TO "fetch" THEN
+        CONSIDER args
+            WHEN Cons(url, Cons(dest, ANY))
+                GIVE cmdDownload(url, dest).
+            WHEN ANY
+                GIVE error("frmanager: download requires <url> <dest>").
+        END CONSIDER.
+        GIVE TRUE.
+    OTHERWISE
+        GIVE FALSE.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn main() -> Unit {
-    let state = spaceNew(ManagerState {
-        builds: 0,
-        installs: 0,
-        lastPackage: "",
-        removals: 0,
-    });
-    let n = argCount(());
-    if n == 0 {
-        printUsage()
-    } else {
-        let cmd = argAt(0);
-        let args = collectArgs(1, n);
-        dispatch(cmd, args, state)
-    }
-}
+DEFINE UNCONFINED FUNCTION dispatch4 TAKING cmd AS String AND args AS List<String> AND state AS
+    Space<ManagerState> GIVING Bool.
+    IF cmd IS EQUAL TO "search" THEN
+        CONSIDER args
+            WHEN Cons(term, ANY)
+                GIVE cmdSearch(term).
+            WHEN []
+                GIVE error("frmanager: search requires a term").
+        END CONSIDER.
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "self-update" OR cmd IS EQUAL TO "update-self" OR cmd IS EQUAL TO "upgrade"
+        THEN
+        PERFORM cmdSelfUpdate(state).
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "version" OR cmd IS EQUAL TO "--version" OR cmd IS EQUAL TO "-V" THEN
+        PERFORM cmdVersion().
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "check-updates" THEN
+        PERFORM checkUpdates().
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "status" THEN
+        PERFORM cmdStatus(state).
+        GIVE TRUE.
+    OTHERWISE
+    IF cmd IS EQUAL TO "help" OR cmd IS EQUAL TO "--help" OR cmd IS EQUAL TO "-h" THEN
+        PERFORM printUsage().
+        GIVE TRUE.
+    OTHERWISE
+        GIVE FALSE.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION dispatch TAKING cmd AS String AND args AS List<String> AND state AS
+    Space<ManagerState> GIVING Unit.
+    IF dispatch1(cmd, args, state) THEN
+        GIVE().
+    OTHERWISE
+    IF dispatch2(cmd, args, state) THEN
+        GIVE().
+    OTHERWISE
+    IF dispatch3(cmd, args, state) THEN
+        GIVE().
+    OTHERWISE
+    IF dispatch4(cmd, args, state) THEN
+        GIVE().
+    OTHERWISE
+        GIVE error("frmanager: unknown command `" JOINED WITH cmd JOINED WITH "`").
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION collectArgs TAKING i AS Int AND n AS Int GIVING List<String>.
+    IF i IS AT LEAST n THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE Cons(argAt(i), collectArgs(i PLUS 1, n)).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION main GIVING Unit.
+    LET state BE spaceNew(ManagerState WITH builds AS 0, installs AS 0, lastPackage AS "", removals
+        AS 0 END WITH).
+    LET n BE argCount().
+    IF n IS EQUAL TO 0 THEN
+        GIVE printUsage().
+    OTHERWISE
+        LET cmd BE argAt(0).
+        LET args BE collectArgs(1, n).
+        GIVE dispatch(cmd, args, state).
+    END IF.
+END FUNCTION.
