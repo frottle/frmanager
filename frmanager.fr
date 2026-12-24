@@ -378,7 +378,7 @@ fn cmdSearch(term: String) -> Unit {
             let fields = splitLines(manifest);
             let desc = fieldValue(fields, "description");
             if strContains(pkg, term) || strContains(desc, term) {
-                println(pkg ++ " " ++ fieldValue(fields, "version") ++ " - " ++ desc)
+                println(pkg ++ " " ++ frackagesVersion() ++ " - " ++ desc)
             } else {
                 ()
             }

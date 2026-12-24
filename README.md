@@ -41,6 +41,9 @@ frmanager remove <package>         # remove an installed package
 frmanager uninstall                # remove frottle + frmanager from prefix
 frmanager run <package> [args...]  # run an installed package
 frmanager download <url> <dest>    # download a file over http/https
+frmanager self-update              # update frottle + frmanager to latest commit
+frmanager check-updates            # check GitHub for newer commit versions
+frmanager version                  # show commit-hash versions
 frmanager status                   # show diff-memory manager state
 ```
 
