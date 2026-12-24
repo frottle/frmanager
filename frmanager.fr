@@ -141,6 +141,68 @@ fn rawBaseUrl() -> String {
     "https://raw.githubusercontent.com/frottle/frackages/main/"
 }
 
+fn findQuote(s: String, i: Int) -> Int {
+    if i >= strLength(s) {
+        -1
+    } else if strSlice(s, i, i + 1) == "\"" {
+        i
+    } else {
+        findQuote(s, i + 1)
+    }
+}
+
+fn shaFromLine(line: String) -> String {
+    let q1 = findQuote(line, 0);
+    if q1 < 0 {
+        ""
+    } else {
+        let q2 = findQuote(line, q1 + 1);
+        if q2 < 0 { "" } else { strSlice(line, q1 + 1, q2) }
+    }
+}
+
+fn findShaLine(lines: List<String>) -> String {
+    match lines {
+        Nil => "",
+        Cons(l, rest) => if strStartsWith(trim(l), "\"sha\":") {
+            shaFromLine(l)
+        } else {
+            findShaLine(rest)
+        },
+    }
+}
+
+fn shortSha(sha: String) -> String {
+    if strLength(sha) > 7 { strSlice(sha, 0, 7) } else { sha }
+}
+
+#[unconfined]
+fn latestSha(repo: String) -> String {
+    let tmp = "/tmp/frottle-sha-" ++ intToStr(nowNanos(())) ++ ".json";
+    downloadFile("https://api.github.com/repos/" ++ repo ++ "/commits/main", tmp);
+    let sha = findShaLine(splitLines(readFile(tmp)));
+    removePath(tmp);
+    if strLength(sha) == 0 {
+        error("frmanager: could not resolve latest commit for " ++ repo)
+    } else {
+        sha
+    }
+}
+
+#[unconfined]
+fn readVersionFile(path: String) -> String {
+    if pathExists(path) { trim(readFile(path)) } else { "unknown" }
+}
+
+fn versionFile(prefix: String, name: String) -> String {
+    prefix ++ "/share/frottle/." ++ name ++ "-version"
+}
+
+#[unconfined]
+fn frackagesVersion() -> String {
+    readVersionFile(frackagesDir() ++ "/.frackages-version")
+}
+
 #[unconfined]
 fn splitByComma(s: String) -> List<String> {
     let n = strLength(s);
@@ -195,6 +257,8 @@ fn printUsage() -> Unit {
     println("  run <package> [args...]  run an installed package");
     println("  download <url> <dest>    download a file over http/https");
     println("  search <term>            search package names/descriptions");
+    println("  self-update              update frottle + frmanager from latest commit");
+    println("  version                  show commit-hash versions");
     println("  status                   show diff-memory manager state");
 }
 
@@ -224,6 +288,8 @@ fn cmdInstall(state: Space<ManagerState>) -> Unit {
     copyFile(launcherTmp, prefix ++ "/bin/frmanager");
     removePath(launcherTmp);
     chmod(prefix ++ "/bin/frmanager", 493);
+    writeFile(versionFile(prefix, "frottle"), shortSha(latestSha("frottle/frottle")));
+    writeFile(versionFile(prefix, "frmanager"), shortSha(latestSha("frottle/frmanager")));
     println("installed frottle -> " ++ prefix ++ "/bin/frottle");
     println("installed frmanager -> " ++ prefix ++ "/bin/frmanager");
     println("installed runtime -> " ++ share);
@@ -273,7 +339,8 @@ fn cmdUpdate() -> Unit {
         filter(|l: String| strLength(trim(l)) > 0, lines)
     );
     forEach(|pkg: String| fetchPackage(pkg, dir), names);
-    println("updated frackages in " ++ dir)
+    writeFile(dir ++ "/.frackages-version", shortSha(latestSha("frottle/frackages")));
+    println("updated frackages in " ++ dir ++ " (" ++ frackagesVersion() ++ ")")
 }
 
 #[unconfined]
@@ -317,7 +384,7 @@ fn cmdList() -> Unit {
         |pkg: String| {
             let manifest = readFile(packageDir(pkg) ++ "/frpackage");
             let fields = splitLines(manifest);
-            let ver = fieldValue(fields, "version");
+            let ver = frackagesVersion();
             let desc = fieldValue(fields, "description");
             println(pkg ++ " " ++ ver ++ " - " ++ desc)
         },
@@ -343,7 +410,6 @@ fn validateManifest(pkg: String, lines: List<String>) -> Unit {
     } else {
         ()
     };
-    requireField(lines, "version", pkg);
     let license = requireField(lines, "license", pkg);
     if !strStartsWith(license, "AGPL-3.0") {
         error("package `" ++ pkg ++ "` must be AGPL-3.0 licensed, found `" ++ license ++ "`")
@@ -397,7 +463,7 @@ fn cmdBuild(pkg: String, state: Space<ManagerState>) -> Unit {
     let entry = fieldValue(lines, "entry");
     let entryPath = packageDir(pkg) ++ "/" ++ entry;
     checkFile(entryPath);
-    println("built " ++ pkg ++ " " ++ fieldValue(lines, "version"));
+    println("built " ++ pkg ++ " " ++ frackagesVersion());
     let cur = spaceRead(state);
     spaceUpdate(state, ManagerState {
         builds: cur.builds + 1,
@@ -544,6 +610,72 @@ fn cmdRun(pkg: String, args: List<String>) -> Unit {
 }
 
 #[unconfined]
+fn cmdSelfUpdate(state: Space<ManagerState>) -> Unit {
+    let prefix = prefixDir();
+    let share = prefix ++ "/share/frottle";
+    mkdir(prefix ++ "/bin");
+    mkdir(share ++ "/lib");
+    mkdir(share ++ "/selfhost");
+    let fSha = latestSha("frottle/frottle");
+    let mSha = latestSha("frottle/frmanager");
+    let base = "https://raw.githubusercontent.com/frottle/";
+    let fBase = base ++ "frottle/" ++ fSha ++ "/";
+    downloadFile(fBase ++ "bootstrap/frottle-seed", share ++ "/frottle-seed.new");
+    downloadFile(fBase ++ "lib/prelude.fr", share ++ "/lib/prelude.fr.new");
+    downloadFile(fBase ++ "selfhost/frottle.fr", share ++ "/selfhost/frottle.fr.new");
+    let mUrl = base ++ "frmanager/" ++ mSha ++ "/frmanager.fr";
+    downloadFile(mUrl, share ++ "/frmanager.fr.new");
+    copyFile(share ++ "/frottle-seed.new", prefix ++ "/bin/frottle");
+    chmod(prefix ++ "/bin/frottle", 493);
+    copyFile(share ++ "/lib/prelude.fr.new", share ++ "/lib/prelude.fr");
+    copyFile(share ++ "/selfhost/frottle.fr.new", share ++ "/selfhost/frottle.fr");
+    copyFile(share ++ "/frmanager.fr.new", share ++ "/frmanager.fr");
+    removePath(share ++ "/frottle-seed.new");
+    removePath(share ++ "/lib/prelude.fr.new");
+    removePath(share ++ "/selfhost/frottle.fr.new");
+    removePath(share ++ "/frmanager.fr.new");
+    writeFile(versionFile(prefix, "frottle"), shortSha(fSha));
+    writeFile(versionFile(prefix, "frmanager"), shortSha(mSha));
+    println("self-updated frottle " ++ shortSha(fSha) ++ " and frmanager " ++ shortSha(mSha));
+    let cur = spaceRead(state);
+    spaceUpdate(state, ManagerState {
+        builds: cur.builds,
+        installs: cur.installs + 1,
+        lastPackage: "self-update",
+        removals: cur.removals,
+    })
+}
+
+#[unconfined]
+fn cmdVersion() -> Unit {
+    let prefix = prefixDir();
+    println("frmanager " ++ readVersionFile(versionFile(prefix, "frmanager")));
+    println("frottle " ++ readVersionFile(versionFile(prefix, "frottle")));
+    println("frackages " ++ frackagesVersion())
+}
+
+#[unconfined]
+fn checkUpdates() -> Unit {
+    let prefix = prefixDir();
+    let curM = readVersionFile(versionFile(prefix, "frmanager"));
+    let latestM = shortSha(latestSha("frottle/frmanager"));
+    if strLength(curM) > 0 && curM != "unknown" && curM != latestM {
+        println("frmanager: new version " ++ latestM ++ " available (installed "
+            ++ curM ++ "); run `frmanager self-update`")
+    } else {
+        ()
+    };
+    let curF = frackagesVersion();
+    let latestF = shortSha(latestSha("frottle/frackages"));
+    if strLength(curF) > 0 && curF != "unknown" && curF != latestF {
+        println("frmanager: new frackages " ++ latestF ++ " available (installed "
+            ++ curF ++ "); run `frmanager update`")
+    } else {
+        ()
+    }
+}
+
+#[unconfined]
 fn cmdStatus(state: Space<ManagerState>) -> Unit {
     println(show(spaceRead(state)));
     println(memoryStats(()))
@@ -551,6 +683,11 @@ fn cmdStatus(state: Space<ManagerState>) -> Unit {
 
 #[unconfined]
 fn dispatch(cmd: String, args: List<String>, state: Space<ManagerState>) -> Unit {
+    let shouldCheck = cmd == "list" || cmd == "search" || cmd == "info"
+        || cmd == "build" || cmd == "install-package" || cmd == "add"
+        || cmd == "run" || cmd == "remove" || cmd == "remove-package"
+        || cmd == "uninstall-package" || cmd == "status";
+    if shouldCheck { checkUpdates() } else { () };
     if cmd == "install" {
         match args {
             Cons(pkg, _) => cmdInstallPackage(pkg, state),
@@ -597,6 +734,10 @@ fn dispatch(cmd: String, args: List<String>, state: Space<ManagerState>) -> Unit
             Cons(term, _) => cmdSearch(term),
             Nil => error("frmanager: search requires a term"),
         }
+    } else if cmd == "self-update" || cmd == "update-self" || cmd == "upgrade" {
+        cmdSelfUpdate(state)
+    } else if cmd == "version" || cmd == "--version" || cmd == "-V" {
+        cmdVersion()
     } else if cmd == "status" {
         cmdStatus(state)
     } else if cmd == "help" || cmd == "--help" || cmd == "-h" {
