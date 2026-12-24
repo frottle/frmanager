@@ -141,6 +141,16 @@ fn rawBaseUrl() -> String {
     "https://raw.githubusercontent.com/frottle/frackages/main/"
 }
 
+fn findCharFrom(s: String, ch: String, start: Int) -> Int {
+    if start >= strLength(s) {
+        -1
+    } else if strSlice(s, start, start + 1) == ch {
+        start
+    } else {
+        findCharFrom(s, ch, start + 1)
+    }
+}
+
 fn findQuote(s: String, i: Int) -> Int {
     if i >= strLength(s) {
         -1
@@ -152,12 +162,17 @@ fn findQuote(s: String, i: Int) -> Int {
 }
 
 fn shaFromLine(line: String) -> String {
-    let q1 = findQuote(line, 0);
-    if q1 < 0 {
+    let colon = findCharFrom(line, ":", 0);
+    if colon < 0 {
         ""
     } else {
-        let q2 = findQuote(line, q1 + 1);
-        if q2 < 0 { "" } else { strSlice(line, q1 + 1, q2) }
+        let q1 = findQuote(line, colon + 1);
+        if q1 < 0 {
+            ""
+        } else {
+            let q2 = findQuote(line, q1 + 1);
+            if q2 < 0 { "" } else { strSlice(line, q1 + 1, q2) }
+        }
     }
 }
 
@@ -178,10 +193,9 @@ fn shortSha(sha: String) -> String {
 
 #[unconfined]
 fn latestSha(repo: String) -> String {
-    let tmp = "/tmp/frottle-sha-" ++ intToStr(nowNanos(())) ++ ".json";
-    downloadFile("https://api.github.com/repos/" ++ repo ++ "/commits/main", tmp);
-    let sha = findShaLine(splitLines(readFile(tmp)));
-    removePath(tmp);
+    let url = "https://api.github.com/repos/" ++ repo ++ "/commits/main";
+    let body = httpRequestUrl("GET", url, "");
+    let sha = findShaLine(splitLines(body));
     if strLength(sha) == 0 {
         error("frmanager: could not resolve latest commit for " ++ repo)
     } else {
@@ -258,6 +272,7 @@ fn printUsage() -> Unit {
     println("  download <url> <dest>    download a file over http/https");
     println("  search <term>            search package names/descriptions");
     println("  self-update              update frottle + frmanager from latest commit");
+    println("  check-updates            check GitHub for newer versions");
     println("  version                  show commit-hash versions");
     println("  status                   show diff-memory manager state");
 }
@@ -355,7 +370,7 @@ fn cmdSearch(term: String) -> Unit {
     let lines = splitLines(index);
     let names = map(
         |l: String| trim(l),
-        filter(|l: String| strLength(trim(l)) > 0, lines)
+        filter(|l: String| strLength(trim(l)) > 0 && validPkgName(trim(l)), lines)
     );
     forEach(
         |pkg: String| {
@@ -378,7 +393,7 @@ fn cmdList() -> Unit {
     let lines = splitLines(index);
     let names = map(
         |l: String| trim(l),
-        filter(|l: String| strLength(trim(l)) > 0, lines)
+        filter(|l: String| strLength(trim(l)) > 0 && validPkgName(trim(l)), lines)
     );
     forEach(
         |pkg: String| {
@@ -394,6 +409,11 @@ fn cmdList() -> Unit {
 
 #[unconfined]
 fn cmdInfo(pkg: String) -> Unit {
+    if !validPkgName(pkg) {
+        error("frmanager: invalid package name `" ++ pkg ++ "`")
+    } else {
+        ()
+    };
     println(readFile(packageDir(pkg) ++ "/frpackage"))
 }
 
@@ -604,6 +624,7 @@ fn installedPackageDir(pkg: String) -> String {
 fn cmdRun(pkg: String, args: List<String>) -> Unit {
     let dir = installedPackageDir(pkg);
     let lines = splitLines(readFile(dir ++ "/frpackage"));
+    validateManifest(pkg, lines);
     let entry = fieldValue(lines, "entry");
     runFile(dir ++ "/" ++ entry, args);
     ()
@@ -683,11 +704,6 @@ fn cmdStatus(state: Space<ManagerState>) -> Unit {
 
 #[unconfined]
 fn dispatch(cmd: String, args: List<String>, state: Space<ManagerState>) -> Unit {
-    let shouldCheck = cmd == "list" || cmd == "search" || cmd == "info"
-        || cmd == "build" || cmd == "install-package" || cmd == "add"
-        || cmd == "run" || cmd == "remove" || cmd == "remove-package"
-        || cmd == "uninstall-package" || cmd == "status";
-    if shouldCheck { checkUpdates() } else { () };
     if cmd == "install" {
         match args {
             Cons(pkg, _) => cmdInstallPackage(pkg, state),
@@ -738,6 +754,8 @@ fn dispatch(cmd: String, args: List<String>, state: Space<ManagerState>) -> Unit
         cmdSelfUpdate(state)
     } else if cmd == "version" || cmd == "--version" || cmd == "-V" {
         cmdVersion()
+    } else if cmd == "check-updates" {
+        checkUpdates()
     } else if cmd == "status" {
         cmdStatus(state)
     } else if cmd == "help" || cmd == "--help" || cmd == "-h" {
