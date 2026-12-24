@@ -10,8 +10,13 @@ frackages, and builds/installs packages on device.
 curl -fsSL https://raw.githubusercontent.com/frottle/frmanager/main/install | sh
 ```
 
-This downloads the stage-0 bootstrap seed, the Frottle prelude, the
-self-hosted interpreter, and `frmanager`, then installs:
+Non-root installs default to `$HOME/.local` (no sudo needed); root installs to
+`/usr/local`. The bootstrap shell only fetches and launches the Frottle seed;
+every package-manager operation is implemented in Frottle using Frottle
+builtins (`mkdir`, `copyFile`, `chmod`, `downloadFile`, `checkFile`,
+`runFile`), with zero `runCommand`/shell-outs.
+
+Installed layout:
 
 - `frottle` -> `$PREFIX/bin/frottle`
 - `frmanager` -> `$PREFIX/bin/frmanager`
@@ -19,19 +24,20 @@ self-hosted interpreter, and `frmanager`, then installs:
 - frackages -> `$PREFIX/share/frottle/frackages`
 - the radical `frinter` linter package
 
-Set `FRMANAGER_PREFIX` to install elsewhere (default `/usr/local`).
+Set `FRMANAGER_PREFIX` to install elsewhere.
 
 ## Usage
 
 ```sh
-frmanager install                  # install frottle + frmanager system-wide
-frmanager update                   # clone or update frackages
+frmanager install                  # install frottle + frmanager
+frmanager update                   # download/update frackages (Frottle HTTPS)
 frmanager list                     # list packages
 frmanager search <term>            # search packages
 frmanager info <package>           # show manifest
 frmanager build <package>          # typecheck/build a package on device
-frmanager install-package <package># build and install a package
-frmanager download <url> <dest>    # download a file with curl
+frmanager install-package <package># build and install a package + deps
+frmanager run <package> [args...]  # run an installed package
+frmanager download <url> <dest>    # download a file over http/https
 frmanager status                   # show diff-memory manager state
 ```
 

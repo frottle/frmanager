@@ -3,7 +3,13 @@
 # Frottle one-line bootstrap installer. All manager logic lives in frmanager.fr.
 set -eu
 
-PREFIX="${FRMANAGER_PREFIX:-/usr/local}"
+if [ -n "${FRMANAGER_PREFIX:-}" ]; then
+    PREFIX="$FRMANAGER_PREFIX"
+elif [ "$(id -u)" = "0" ]; then
+    PREFIX="/usr/local"
+else
+    PREFIX="${HOME}/.local"
+fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -36,4 +42,4 @@ FROTTLE_BIN="$PREFIX/bin/frottle" FRMANAGER_PREFIX="$PREFIX" \
     "$TMP/frottle-seed" run "$TMP/frmanager.fr" update
 FROTTLE_BIN="$PREFIX/bin/frottle" FRMANAGER_PREFIX="$PREFIX" \
     "$TMP/frottle-seed" run "$TMP/frmanager.fr" install-package linter
-echo "Frottle installed. Run: frmanager list"
+echo "Frottle installed to $PREFIX. Run: frmanager list"

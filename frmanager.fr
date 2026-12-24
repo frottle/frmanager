@@ -1,21 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // frmanager - the Frottle package manager, written in Frottle.
-//
-// Usage:
-//   frottle run frmanager.fr install
-//   frottle run frmanager.fr update
-//   frottle run frmanager.fr list
-//   frottle run frmanager.fr info <package>
-//   frottle run frmanager.fr build <package>
-//   frottle run frmanager.fr install-package <package>
-//   frottle run frmanager.fr status
-//
-// Environment:
-//   FRMANAGER_PREFIX  install prefix (default: /usr/local)
-//   FRACKAGES_DIR     frackages checkout (default: frackages)
-//   FROTTLE_REPO      frottle source checkout (default: .)
-//   FROTTLE_BIN       frottle binary to install/use (default: target/release/frottle)
 
 struct ManagerState {
     builds: Int,
@@ -83,9 +68,21 @@ fn requireField(lines: List<String>, key: String, pkg: String) -> String {
 }
 
 #[unconfined]
+fn isRoot() -> Bool {
+    envVar("USER") == "root" || envVar("HOME") == "/root"
+}
+
+#[unconfined]
 fn prefixDir() -> String {
     let p = envVar("FRMANAGER_PREFIX");
-    if strLength(p) == 0 { "/usr/local" } else { p }
+    if strLength(p) > 0 {
+        p
+    } else if isRoot() {
+        "/usr/local"
+    } else {
+        let home = envVar("HOME");
+        if strLength(home) > 0 { home ++ "/.local" } else { "/usr/local" }
+    }
 }
 
 #[unconfined]
@@ -117,16 +114,8 @@ fn packageDir(pkg: String) -> String {
     frackagesDir() ++ "/packages/" ++ pkg
 }
 
-#[unconfined]
-fn packageFiles(pkg: String) -> List<String> {
-    let manifest = readFile(packageDir(pkg) ++ "/frpackage");
-    let lines = splitLines(manifest);
-    let sources = fieldValue(lines, "sources");
-    if strLength(sources) == 0 {
-        [requireField(lines, "entry", pkg)]
-    } else {
-        map(|s: String| trim(s), splitByComma(sources))
-    }
+fn rawBaseUrl() -> String {
+    "https://raw.githubusercontent.com/frottle/frackages/main/"
 }
 
 #[unconfined]
@@ -157,16 +146,29 @@ fn splitByComma(s: String) -> List<String> {
 }
 
 #[unconfined]
+fn packageFiles(pkg: String) -> List<String> {
+    let manifest = readFile(packageDir(pkg) ++ "/frpackage");
+    let lines = splitLines(manifest);
+    let sources = fieldValue(lines, "sources");
+    if strLength(sources) == 0 {
+        [requireField(lines, "entry", pkg)]
+    } else {
+        splitByComma(sources)
+    }
+}
+
+#[unconfined]
 fn printUsage() -> Unit {
     println("frmanager - Frottle package manager");
     println("usage: frottle run frmanager.fr <command> [package]");
-    println("  install                  install frottle system-wide");
-    println("  update                   clone or update frackages");
+    println("  install                  install frottle system-wide or user-local");
+    println("  update                   download/update frackages");
     println("  list                     list packages in the index");
     println("  info <package>           show a package manifest");
     println("  build <package>          typecheck/build a package on device");
     println("  install-package <package> build and install a package");
-    println("  download <url> <dest>    download a file with curl");
+    println("  run <package> [args...]  run an installed package");
+    println("  download <url> <dest>    download a file over http/https");
     println("  search <term>            search package names/descriptions");
     println("  status                   show diff-memory manager state");
 }
@@ -177,26 +179,23 @@ fn cmdInstall(state: Space<ManagerState>) -> Unit {
     let repo = frottleRepo();
     let bin = frottleBin();
     let share = prefix ++ "/share/frottle";
-    runCommand("mkdir", ["-p", prefix ++ "/bin"]);
-    runCommand("mkdir", ["-p", share ++ "/lib"]);
-    runCommand("mkdir", ["-p", share ++ "/selfhost"]);
-    runCommand("mkdir", ["-p", share ++ "/packages"]);
-    runCommand("install", ["-Dm755", bin, prefix ++ "/bin/frottle"]);
-    let preludeSrc = repo ++ "/lib/prelude.fr";
-    let preludeDst = share ++ "/lib/prelude.fr";
-    runCommand("install", ["-Dm644", preludeSrc, preludeDst]);
-    let selfhostSrc = repo ++ "/selfhost/frottle.fr";
-    let selfhostDst = share ++ "/selfhost/frottle.fr";
-    runCommand("install", ["-Dm644", selfhostSrc, selfhostDst]);
+    mkdir(prefix ++ "/bin");
+    mkdir(share ++ "/lib");
+    mkdir(share ++ "/selfhost");
+    mkdir(share ++ "/packages");
+    copyFile(bin, prefix ++ "/bin/frottle");
+    chmod(prefix ++ "/bin/frottle", 493);
+    copyFile(repo ++ "/lib/prelude.fr", share ++ "/lib/prelude.fr");
+    copyFile(repo ++ "/selfhost/frottle.fr", share ++ "/selfhost/frottle.fr");
     let mgrDst = share ++ "/frmanager.fr";
-    runCommand("install", ["-Dm644", frmanagerSrc(), mgrDst]);
+    copyFile(frmanagerSrc(), mgrDst);
     let launcher = "#!/bin/sh\n"
         ++ "export FRACKAGES_DIR=\"${FRACKAGES_DIR:-" ++ prefix
         ++ "/share/frottle/frackages}\"\n"
         ++ "export FROTTLE_BIN=\"${FROTTLE_BIN:-" ++ prefix ++ "/bin/frottle}\"\n"
         ++ "exec " ++ prefix ++ "/bin/frottle run " ++ mgrDst ++ " \"$@\"\n";
     writeFile(prefix ++ "/bin/frmanager", launcher);
-    runCommand("chmod", ["755", prefix ++ "/bin/frmanager"]);
+    chmod(prefix ++ "/bin/frmanager", 493);
     println("installed frottle -> " ++ prefix ++ "/bin/frottle");
     println("installed frmanager -> " ++ prefix ++ "/bin/frmanager");
     println("installed runtime -> " ++ share);
@@ -209,18 +208,39 @@ fn cmdInstall(state: Space<ManagerState>) -> Unit {
 }
 
 #[unconfined]
+fn fetchPackage(pkg: String, dir: String) -> Unit {
+    let pdir = dir ++ "/packages/" ++ pkg;
+    mkdir(pdir);
+    let base = rawBaseUrl() ++ "packages/" ++ pkg ++ "/";
+    downloadFile(base ++ "frpackage", pdir ++ "/frpackage");
+    let lines = splitLines(readFile(pdir ++ "/frpackage"));
+    let sources = fieldValue(lines, "sources");
+    let files = if strLength(sources) == 0 {
+        [fieldValue(lines, "entry")]
+    } else {
+        splitByComma(sources)
+    };
+    forEach(
+        |file: String| downloadFile(base ++ file, pdir ++ "/" ++ file),
+        files
+    )
+}
+
+#[unconfined]
 fn cmdUpdate() -> Unit {
     let dir = frackagesDir();
-    let script = "if [ -d '" ++ dir ++ "/.git' ]; then git -C '" ++ dir
-        ++ "' pull --ff-only; else git clone https://github.com/frottle/frackages.git '"
-        ++ dir ++ "'; fi";
-    runCommand("sh", ["-c", script]);
+    mkdir(dir);
+    mkdir(dir ++ "/packages");
+    downloadFile(rawBaseUrl() ++ "index", dir ++ "/index");
+    let lines = splitLines(readFile(dir ++ "/index"));
+    let names = filter(|l: String| strLength(trim(l)) > 0, lines);
+    forEach(|pkg: String| fetchPackage(pkg, dir), names);
     println("updated frackages in " ++ dir)
 }
 
 #[unconfined]
 fn cmdDownload(url: String, dest: String) -> Unit {
-    runCommand("curl", ["-fsSL", "-o", dest, url]);
+    downloadFile(url, dest);
     println("downloaded " ++ url ++ " -> " ++ dest)
 }
 
@@ -291,7 +311,7 @@ fn cmdBuild(pkg: String, state: Space<ManagerState>) -> Unit {
     validateManifest(pkg, lines);
     let entry = fieldValue(lines, "entry");
     let entryPath = packageDir(pkg) ++ "/" ++ entry;
-    runCommand(frottleBin(), ["check", entryPath]);
+    checkFile(entryPath);
     println("built " ++ pkg ++ " " ++ fieldValue(lines, "version"));
     let cur = spaceRead(state);
     spaceUpdate(state, ManagerState {
@@ -309,18 +329,18 @@ fn cmdInstallPackage(pkg: String, state: Space<ManagerState>) -> Unit {
     let deps = fieldValue(lines, "deps");
     forEach(|dep: String| cmdInstallPackage(dep, state), splitByComma(deps));
     let dest = prefixDir() ++ "/share/frottle/packages/" ++ pkg;
-    runCommand("mkdir", ["-p", dest]);
+    mkdir(dest);
     let files = packageFiles(pkg);
     forEach(
         |file: String| {
             let src = packageDir(pkg) ++ "/" ++ file;
             let dst = dest ++ "/" ++ file;
-            runCommand("install", ["-Dm644", src, dst]);
+            copyFile(src, dst);
             ()
         },
         files
     );
-    runCommand("install", ["-Dm644", packageDir(pkg) ++ "/frpackage", dest ++ "/frpackage"]);
+    copyFile(packageDir(pkg) ++ "/frpackage", dest ++ "/frpackage");
     println("installed package " ++ pkg ++ " -> " ++ dest);
     let cur = spaceRead(state);
     spaceUpdate(state, ManagerState {
@@ -328,6 +348,30 @@ fn cmdInstallPackage(pkg: String, state: Space<ManagerState>) -> Unit {
         installs: cur.installs + 1,
         lastPackage: pkg,
     })
+}
+
+#[unconfined]
+fn installedPackageDir(pkg: String) -> String {
+    let p1 = prefixDir() ++ "/share/frottle/packages/" ++ pkg;
+    if pathExists(p1 ++ "/frpackage") {
+        p1
+    } else {
+        let p2 = "/usr/local/share/frottle/packages/" ++ pkg;
+        if pathExists(p2 ++ "/frpackage") {
+            p2
+        } else {
+            error("frmanager: package `" ++ pkg ++ "` is not installed")
+        }
+    }
+}
+
+#[unconfined]
+fn cmdRun(pkg: String, args: List<String>) -> Unit {
+    let dir = installedPackageDir(pkg);
+    let lines = splitLines(readFile(dir ++ "/frpackage"));
+    let entry = fieldValue(lines, "entry");
+    runFile(dir ++ "/" ++ entry, args);
+    ()
 }
 
 #[unconfined]
@@ -358,6 +402,11 @@ fn dispatch(cmd: String, args: List<String>, state: Space<ManagerState>) -> Unit
         match args {
             Cons(pkg, _) => cmdInstallPackage(pkg, state),
             Nil => error("frmanager: install-package requires a package name"),
+        }
+    } else if cmd == "run" {
+        match args {
+            Cons(pkg, rest) => cmdRun(pkg, rest),
+            Nil => error("frmanager: run requires a package name"),
         }
     } else if cmd == "download" || cmd == "fetch" {
         match args {
