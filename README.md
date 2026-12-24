@@ -36,6 +36,8 @@ frmanager search <term>            # search packages
 frmanager info <package>           # show manifest
 frmanager build <package>          # typecheck/build a package on device
 frmanager install-package <package># build and install a package + deps
+frmanager remove <package>         # remove an installed package
+frmanager uninstall                # remove frottle + frmanager from prefix
 frmanager run <package> [args...]  # run an installed package
 frmanager download <url> <dest>    # download a file over http/https
 frmanager status                   # show diff-memory manager state

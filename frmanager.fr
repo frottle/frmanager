@@ -6,6 +6,7 @@ struct ManagerState {
     builds: Int,
     installs: Int,
     lastPackage: String,
+    removals: Int,
 }
 
 #[unconfined]
@@ -189,6 +190,8 @@ fn printUsage() -> Unit {
     println("  info <package>           show a package manifest");
     println("  build <package>          typecheck/build a package on device");
     println("  install-package <package> build and install a package");
+    println("  remove <package>         remove an installed package");
+    println("  uninstall                remove frottle + frmanager from prefix");
     println("  run <package> [args...]  run an installed package");
     println("  download <url> <dest>    download a file over http/https");
     println("  search <term>            search package names/descriptions");
@@ -226,6 +229,7 @@ fn cmdInstall(state: Space<ManagerState>) -> Unit {
         builds: cur.builds,
         installs: cur.installs + 1,
         lastPackage: "frottle",
+        removals: cur.removals,
     })
 }
 
@@ -396,6 +400,7 @@ fn cmdBuild(pkg: String, state: Space<ManagerState>) -> Unit {
         builds: cur.builds + 1,
         installs: cur.installs,
         lastPackage: pkg,
+        removals: cur.removals,
     })
 }
 
@@ -434,8 +439,70 @@ fn installPkg(pkg: String, state: Space<ManagerState>, visited: Space<List<Strin
             builds: cur.builds,
             installs: cur.installs + 1,
             lastPackage: pkg,
+            removals: cur.removals,
         })
     }
+}
+
+#[unconfined]
+fn cmdRemovePackage(pkg: String, state: Space<ManagerState>) -> Unit {
+    if !validPkgName(pkg) {
+        error("frmanager: invalid package name `" ++ pkg ++ "`")
+    } else {
+        ()
+    };
+    let p1 = prefixDir() ++ "/share/frottle/packages/" ++ pkg;
+    let p2 = "/usr/local/share/frottle/packages/" ++ pkg;
+    let target = if pathExists(p1) {
+        p1
+    } else if pathExists(p2) {
+        p2
+    } else {
+        error("frmanager: package `" ++ pkg ++ "` is not installed")
+    };
+    removePath(target);
+    println("removed package " ++ pkg ++ " from " ++ target);
+    let cur = spaceRead(state);
+    spaceUpdate(state, ManagerState {
+        builds: cur.builds,
+        installs: cur.installs,
+        lastPackage: pkg,
+        removals: cur.removals + 1,
+    })
+}
+
+#[unconfined]
+fn cmdUninstall(state: Space<ManagerState>) -> Unit {
+    let prefix = prefixDir();
+    let bin1 = prefix ++ "/bin/frottle";
+    let bin2 = prefix ++ "/bin/frmanager";
+    let share = prefix ++ "/share/frottle";
+    if pathExists(bin2) {
+        removePath(bin2);
+        ()
+    } else {
+        ()
+    };
+    if pathExists(bin1) {
+        removePath(bin1);
+        ()
+    } else {
+        ()
+    };
+    if pathExists(share) {
+        removePath(share);
+        ()
+    } else {
+        ()
+    };
+    println("uninstalled frottle and frmanager from " ++ prefix);
+    let cur = spaceRead(state);
+    spaceUpdate(state, ManagerState {
+        builds: cur.builds,
+        installs: cur.installs,
+        lastPackage: "frottle",
+        removals: cur.removals + 1,
+    })
 }
 
 #[unconfined]
@@ -502,6 +569,13 @@ fn dispatch(cmd: String, args: List<String>, state: Space<ManagerState>) -> Unit
             Cons(pkg, _) => cmdInstallPackage(pkg, state),
             Nil => error("frmanager: install-package requires a package name"),
         }
+    } else if cmd == "remove" || cmd == "remove-package" || cmd == "uninstall-package" {
+        match args {
+            Cons(pkg, _) => cmdRemovePackage(pkg, state),
+            Nil => error("frmanager: remove requires a package name"),
+        }
+    } else if cmd == "uninstall" || cmd == "remove-frottle" || cmd == "self-remove" {
+        cmdUninstall(state)
     } else if cmd == "run" {
         match args {
             Cons(pkg, rest) => cmdRun(pkg, rest),
@@ -537,7 +611,12 @@ fn collectArgs(i: Int, n: Int) -> List<String> {
 
 #[unconfined]
 fn main() -> Unit {
-    let state = spaceNew(ManagerState { builds: 0, installs: 0, lastPackage: "" });
+    let state = spaceNew(ManagerState {
+        builds: 0,
+        installs: 0,
+        lastPackage: "",
+        removals: 0,
+    });
     let n = argCount(());
     if n == 0 {
         printUsage()
