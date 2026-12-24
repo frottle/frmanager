@@ -82,35 +82,42 @@ fn requireField(lines: List<String>, key: String, pkg: String) -> String {
     }
 }
 
+#[unconfined]
 fn prefixDir() -> String {
     let p = envVar("FRMANAGER_PREFIX");
     if strLength(p) == 0 { "/usr/local" } else { p }
 }
 
+#[unconfined]
 fn frackagesDir() -> String {
     let d = envVar("FRACKAGES_DIR");
     if strLength(d) == 0 { "frackages" } else { d }
 }
 
+#[unconfined]
 fn frottleRepo() -> String {
     let d = envVar("FROTTLE_REPO");
     if strLength(d) == 0 { "." } else { d }
 }
 
+#[unconfined]
 fn frottleBin() -> String {
     let b = envVar("FROTTLE_BIN");
     if strLength(b) == 0 { "target/release/frottle" } else { b }
 }
 
+#[unconfined]
 fn frmanagerSrc() -> String {
     let s = envVar("FRMANAGER_SRC");
     if strLength(s) == 0 { "frmanager.fr" } else { s }
 }
 
+#[unconfined]
 fn packageDir(pkg: String) -> String {
     frackagesDir() ++ "/packages/" ++ pkg
 }
 
+#[unconfined]
 fn packageFiles(pkg: String) -> List<String> {
     let manifest = readFile(packageDir(pkg) ++ "/frpackage");
     let lines = splitLines(manifest);
@@ -122,6 +129,7 @@ fn packageFiles(pkg: String) -> List<String> {
     }
 }
 
+#[unconfined]
 fn splitByComma(s: String) -> List<String> {
     let n = strLength(s);
     let out = spaceNew(Nil);
@@ -148,6 +156,7 @@ fn splitByComma(s: String) -> List<String> {
     reverse(spaceRead(out))
 }
 
+#[unconfined]
 fn printUsage() -> Unit {
     println("frmanager - Frottle package manager");
     println("usage: frottle run frmanager.fr <command> [package]");
@@ -162,6 +171,7 @@ fn printUsage() -> Unit {
     println("  status                   show diff-memory manager state");
 }
 
+#[unconfined]
 fn cmdInstall(state: Space<ManagerState>) -> Unit {
     let prefix = prefixDir();
     let repo = frottleRepo();
@@ -198,6 +208,7 @@ fn cmdInstall(state: Space<ManagerState>) -> Unit {
     })
 }
 
+#[unconfined]
 fn cmdUpdate() -> Unit {
     let dir = frackagesDir();
     let script = "if [ -d '" ++ dir ++ "/.git' ]; then git -C '" ++ dir
@@ -207,11 +218,13 @@ fn cmdUpdate() -> Unit {
     println("updated frackages in " ++ dir)
 }
 
+#[unconfined]
 fn cmdDownload(url: String, dest: String) -> Unit {
     runCommand("curl", ["-fsSL", "-o", dest, url]);
     println("downloaded " ++ url ++ " -> " ++ dest)
 }
 
+#[unconfined]
 fn cmdSearch(term: String) -> Unit {
     let index = readFile(frackagesDir() ++ "/index");
     let lines = splitLines(index);
@@ -231,6 +244,7 @@ fn cmdSearch(term: String) -> Unit {
     )
 }
 
+#[unconfined]
 fn cmdList() -> Unit {
     let index = readFile(frackagesDir() ++ "/index");
     let lines = splitLines(index);
@@ -247,6 +261,7 @@ fn cmdList() -> Unit {
     )
 }
 
+#[unconfined]
 fn cmdInfo(pkg: String) -> Unit {
     println(readFile(packageDir(pkg) ++ "/frpackage"))
 }
@@ -269,6 +284,7 @@ fn validateManifest(pkg: String, lines: List<String>) -> Unit {
     ()
 }
 
+#[unconfined]
 fn cmdBuild(pkg: String, state: Space<ManagerState>) -> Unit {
     let manifest = readFile(packageDir(pkg) ++ "/frpackage");
     let lines = splitLines(manifest);
@@ -285,6 +301,7 @@ fn cmdBuild(pkg: String, state: Space<ManagerState>) -> Unit {
     })
 }
 
+#[unconfined]
 fn cmdInstallPackage(pkg: String, state: Space<ManagerState>) -> Unit {
     cmdBuild(pkg, state);
     let dest = prefixDir() ++ "/share/frottle/packages/" ++ pkg;
@@ -309,11 +326,13 @@ fn cmdInstallPackage(pkg: String, state: Space<ManagerState>) -> Unit {
     })
 }
 
+#[unconfined]
 fn cmdStatus(state: Space<ManagerState>) -> Unit {
     println(show(spaceRead(state)));
     println(memoryStats(()))
 }
 
+#[unconfined]
 fn dispatch(cmd: String, args: List<String>, state: Space<ManagerState>) -> Unit {
     if cmd == "install" {
         cmdInstall(state)
@@ -355,6 +374,7 @@ fn dispatch(cmd: String, args: List<String>, state: Space<ManagerState>) -> Unit
     }
 }
 
+#[unconfined]
 fn collectArgs(i: Int, n: Int) -> List<String> {
     if i >= n {
         Nil
@@ -363,6 +383,7 @@ fn collectArgs(i: Int, n: Int) -> List<String> {
     }
 }
 
+#[unconfined]
 fn main() -> Unit {
     let state = spaceNew(ManagerState { builds: 0, installs: 0, lastPackage: "" });
     let n = argCount(());
