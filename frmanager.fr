@@ -430,27 +430,53 @@ DEFINE UNCONFINED FUNCTION cmdDownload TAKING url AS String AND dest AS String G
     GIVE println("downloaded " JOINED WITH url JOINED WITH " -> " JOINED WITH dest).
 END FUNCTION.
 
+DEFINE UNCONFINED FUNCTION ensureIndex GIVING Unit.
+    LET dir BE frackagesDir().
+    LET path BE dir JOINED WITH "/index".
+    IF pathExists(path) THEN
+        GIVE().
+    OTHERWISE
+        PERFORM mkdir(dir).
+        LET sha BE latestSha("frottle/frackages").
+        PERFORM downloadFile(rawBaseUrlAt(sha) JOINED WITH "index", path).
+        IF frackagesVersion() IS EQUAL TO "unknown" THEN
+            PERFORM writeFile(dir JOINED WITH "/.frackages-version", shortSha(sha)).
+        OTHERWISE
+            GIVE().
+        END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION packageDescription TAKING pkg AS String GIVING String.
+    LET path BE packageDir(pkg) JOINED WITH "/frpackage".
+    IF pathExists(path) THEN
+        GIVE fieldValue(splitLines(readFile(path)), "description").
+    OTHERWISE
+        GIVE "".
+    END IF.
+END FUNCTION.
+
 DEFINE UNCONFINED FUNCTION cmdSearch TAKING term AS String GIVING Unit.
+    PERFORM ensureIndex().
     LET index BE readFile(frackagesDir() JOINED WITH "/index").
     LET lines BE splitLines(index).
     LET names BE map(WITH l AS String GIVE trim(l), filter(WITH l AS String GIVE strLength(trim(l))
         IS GREATER THAN 0 AND validPkgName(trim(l)), lines)).
-    GIVE forEach(WITH pkg AS String DO LET manifest BE readFile(packageDir(pkg) JOINED WITH
-        "/frpackage"). LET fields BE splitLines(manifest). LET desc BE fieldValue(fields,
-        "description"). GIVE IF strContains(pkg, term) OR strContains(desc, term) THEN DO GIVE
-        println(pkg JOINED WITH " " JOINED WITH frackagesVersion() JOINED WITH " - " JOINED WITH
-        desc). END DO OTHERWISE DO GIVE(). END DO END IF. END WITH, names).
+    GIVE forEach(WITH pkg AS String DO LET desc BE packageDescription(pkg). GIVE IF strContains(pkg,
+        term) OR strContains(desc, term) THEN DO GIVE println(pkg JOINED WITH " " JOINED WITH
+        frackagesVersion() JOINED WITH " - " JOINED WITH desc). END DO OTHERWISE DO GIVE(). END DO
+        END IF. END WITH, names).
 END FUNCTION.
 
 DEFINE UNCONFINED FUNCTION cmdList GIVING Unit.
+    PERFORM ensureIndex().
     LET index BE readFile(frackagesDir() JOINED WITH "/index").
     LET lines BE splitLines(index).
     LET names BE map(WITH l AS String GIVE trim(l), filter(WITH l AS String GIVE strLength(trim(l))
         IS GREATER THAN 0 AND validPkgName(trim(l)), lines)).
-    GIVE forEach(WITH pkg AS String DO LET manifest BE readFile(packageDir(pkg) JOINED WITH
-        "/frpackage"). LET fields BE splitLines(manifest). LET ver BE frackagesVersion(). LET desc
-        BE fieldValue(fields, "description"). GIVE println(pkg JOINED WITH " " JOINED WITH ver
-        JOINED WITH " - " JOINED WITH desc). END WITH, names).
+    GIVE forEach(WITH pkg AS String DO LET ver BE frackagesVersion(). LET desc BE
+        packageDescription(pkg). GIVE println(pkg JOINED WITH " " JOINED WITH ver JOINED WITH " - "
+        JOINED WITH desc). END WITH, names).
 END FUNCTION.
 
 DEFINE UNCONFINED FUNCTION cmdInfo TAKING pkg AS String GIVING Unit.
@@ -459,6 +485,7 @@ DEFINE UNCONFINED FUNCTION cmdInfo TAKING pkg AS String GIVING Unit.
     OTHERWISE
         GIVE().
     END IF.
+    PERFORM ensurePackage(pkg).
     GIVE println(readFile(packageDir(pkg) JOINED WITH "/frpackage")).
 END FUNCTION.
 
