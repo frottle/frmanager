@@ -329,6 +329,8 @@ fn cmdInstall(state: Space<ManagerState>) -> Unit {
         ++ "export FRACKAGES_DIR=\"${FRACKAGES_DIR:-" ++ prefix
         ++ "/share/frottle/frackages}\"\n"
         ++ "export FROTTLE_BIN=\"${FROTTLE_BIN:-" ++ prefix ++ "/bin/frottle}\"\n"
+        ++ "export FROTTLE_PATH=\"${FROTTLE_PATH:-" ++ prefix
+        ++ "/share/frottle/packages}\"\n"
         ++ "exec " ++ prefix ++ "/bin/frottle run " ++ mgrDst ++ " \"$@\"\n";
     let launcherTmp = prefix ++ "/bin/frmanager.tmp";
     writeFile(launcherTmp, launcher);
@@ -735,63 +737,115 @@ fn cmdStatus(state: Space<ManagerState>) -> Unit {
 }
 
 #[unconfined]
-fn dispatch(cmd: String, args: List<String>, state: Space<ManagerState>) -> Unit {
+fn dispatch1(cmd: String, args: List<String>, state: Space<ManagerState>) -> Bool {
     if cmd == "install" {
         match args {
             Cons(pkg, _) => cmdInstallPackage(pkg, state),
             Nil => cmdInstall(state),
-        }
+        };
+        true
     } else if cmd == "update" {
-        cmdUpdate()
+        cmdUpdate();
+        true
     } else if cmd == "list" {
-        cmdList()
+        cmdList();
+        true
     } else if cmd == "info" {
         match args {
             Cons(pkg, _) => cmdInfo(pkg),
             Nil => error("frmanager: info requires a package name"),
-        }
-    } else if cmd == "build" {
+        };
+        true
+    } else {
+        false
+    }
+}
+
+#[unconfined]
+fn dispatch2(cmd: String, args: List<String>, state: Space<ManagerState>) -> Bool {
+    if cmd == "build" {
         match args {
             Cons(pkg, _) => cmdBuild(pkg, state),
             Nil => error("frmanager: build requires a package name"),
-        }
+        };
+        true
     } else if cmd == "install-package" || cmd == "add" {
         match args {
             Cons(pkg, _) => cmdInstallPackage(pkg, state),
             Nil => error("frmanager: install-package requires a package name"),
-        }
+        };
+        true
     } else if cmd == "remove" || cmd == "remove-package" || cmd == "uninstall-package" {
         match args {
             Cons(pkg, _) => cmdRemovePackage(pkg, state),
             Nil => error("frmanager: remove requires a package name"),
-        }
-    } else if cmd == "uninstall" || cmd == "remove-frottle" || cmd == "self-remove" {
-        cmdUninstall(state)
+        };
+        true
+    } else {
+        false
+    }
+}
+
+#[unconfined]
+fn dispatch3(cmd: String, args: List<String>, state: Space<ManagerState>) -> Bool {
+    if cmd == "uninstall" || cmd == "remove-frottle" || cmd == "self-remove" {
+        cmdUninstall(state);
+        true
     } else if cmd == "run" {
         match args {
             Cons(pkg, rest) => cmdRun(pkg, rest),
             Nil => error("frmanager: run requires a package name"),
-        }
+        };
+        true
     } else if cmd == "download" || cmd == "fetch" {
         match args {
             Cons(url, Cons(dest, _)) => cmdDownload(url, dest),
             _ => error("frmanager: download requires <url> <dest>"),
-        }
-    } else if cmd == "search" {
+        };
+        true
+    } else {
+        false
+    }
+}
+
+#[unconfined]
+fn dispatch4(cmd: String, args: List<String>, state: Space<ManagerState>) -> Bool {
+    if cmd == "search" {
         match args {
             Cons(term, _) => cmdSearch(term),
             Nil => error("frmanager: search requires a term"),
-        }
+        };
+        true
     } else if cmd == "self-update" || cmd == "update-self" || cmd == "upgrade" {
-        cmdSelfUpdate(state)
+        cmdSelfUpdate(state);
+        true
     } else if cmd == "version" || cmd == "--version" || cmd == "-V" {
-        cmdVersion()
+        cmdVersion();
+        true
     } else if cmd == "check-updates" {
-        checkUpdates()
+        checkUpdates();
+        true
     } else if cmd == "status" {
-        cmdStatus(state)
+        cmdStatus(state);
+        true
     } else if cmd == "help" || cmd == "--help" || cmd == "-h" {
-        printUsage()
+        printUsage();
+        true
+    } else {
+        false
+    }
+}
+
+#[unconfined]
+fn dispatch(cmd: String, args: List<String>, state: Space<ManagerState>) -> Unit {
+    if dispatch1(cmd, args, state) {
+        ()
+    } else if dispatch2(cmd, args, state) {
+        ()
+    } else if dispatch3(cmd, args, state) {
+        ()
+    } else if dispatch4(cmd, args, state) {
+        ()
     } else {
         error("frmanager: unknown command `" ++ cmd ++ "`")
     }
