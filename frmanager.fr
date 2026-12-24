@@ -171,8 +171,8 @@ DEFINE UNCONFINED FUNCTION packageDir TAKING pkg AS String GIVING String.
     GIVE frackagesDir() JOINED WITH "/packages/" JOINED WITH pkg.
 END FUNCTION.
 
-DEFINE FUNCTION rawBaseUrl GIVING String.
-    GIVE "https://raw.githubusercontent.com/frottle/frackages/main/".
+DEFINE FUNCTION rawBaseUrlAt TAKING sha AS String GIVING String.
+    GIVE "https://raw.githubusercontent.com/frottle/frackages/" JOINED WITH sha JOINED WITH "/".
 END FUNCTION.
 
 DEFINE FUNCTION findCharFrom TAKING s AS String AND ch AS String AND start AS Int GIVING Int.
@@ -390,7 +390,8 @@ DEFINE UNCONFINED FUNCTION cmdInstall TAKING state AS Space<ManagerState> GIVING
         PLUS 1, lastPackage AS "frottle", removals AS removals OF cur END WITH).
 END FUNCTION.
 
-DEFINE UNCONFINED FUNCTION fetchPackage TAKING pkg AS String AND dir AS String GIVING Unit.
+DEFINE UNCONFINED FUNCTION fetchPackage TAKING pkg AS String AND dir AS String AND sha AS String
+    GIVING Unit.
     IF NOT validPkgName(pkg) THEN
         GIVE error("frmanager: invalid package name `" JOINED WITH pkg JOINED WITH "`").
     OTHERWISE
@@ -398,7 +399,7 @@ DEFINE UNCONFINED FUNCTION fetchPackage TAKING pkg AS String AND dir AS String G
     END IF.
     LET pdir BE dir JOINED WITH "/packages/" JOINED WITH pkg.
     PERFORM mkdir(pdir).
-    LET base BE rawBaseUrl() JOINED WITH "packages/" JOINED WITH pkg JOINED WITH "/".
+    LET base BE rawBaseUrlAt(sha) JOINED WITH "packages/" JOINED WITH pkg JOINED WITH "/".
     PERFORM downloadFile(base JOINED WITH "frpackage", pdir JOINED WITH "/frpackage").
     LET lines BE splitLines(readFile(pdir JOINED WITH "/frpackage")).
     PERFORM validateManifest(pkg, lines).
@@ -411,15 +412,15 @@ END FUNCTION.
 
 DEFINE UNCONFINED FUNCTION cmdUpdate GIVING Unit.
     LET dir BE frackagesDir().
+    LET sha BE latestSha("frottle/frackages").
     PERFORM mkdir(dir).
     PERFORM mkdir(dir JOINED WITH "/packages").
-    PERFORM downloadFile(rawBaseUrl() JOINED WITH "index", dir JOINED WITH "/index").
+    PERFORM downloadFile(rawBaseUrlAt(sha) JOINED WITH "index", dir JOINED WITH "/index").
     LET lines BE splitLines(readFile(dir JOINED WITH "/index")).
     LET names BE map(WITH l AS String GIVE trim(l), filter(WITH l AS String GIVE strLength(trim(l))
         IS GREATER THAN 0, lines)).
-    PERFORM forEach(WITH pkg AS String GIVE fetchPackage(pkg, dir), names).
-    PERFORM writeFile(dir JOINED WITH "/.frackages-version", shortSha(latestSha(
-        "frottle/frackages"))).
+    PERFORM forEach(WITH pkg AS String GIVE fetchPackage(pkg, dir, sha), names).
+    PERFORM writeFile(dir JOINED WITH "/.frackages-version", shortSha(sha)).
     GIVE println("updated frackages in " JOINED WITH dir JOINED WITH " (" JOINED WITH
         frackagesVersion() JOINED WITH ")").
 END FUNCTION.
@@ -638,6 +639,25 @@ DEFINE UNCONFINED FUNCTION cmdRun TAKING pkg AS String AND args AS List<String> 
     GIVE().
 END FUNCTION.
 
+DEFINE UNCONFINED FUNCTION isElfBinary TAKING path AS String GIVING Bool.
+    LET bytes BE readBytes(path).
+    IF arrayLength(bytes) IS LESS THAN 4 THEN
+        GIVE FALSE.
+    OTHERWISE
+        GIVE arrayGet(bytes, 0) IS EQUAL TO 127 AND arrayGet(bytes, 1) IS EQUAL TO 69 AND arrayGet(
+            bytes, 2) IS EQUAL TO 76 AND arrayGet(bytes, 3) IS EQUAL TO 70.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION requireNonEmptyFile TAKING path AS String AND label AS String
+    GIVING Unit.
+    IF strLength(readFile(path)) IS EQUAL TO 0 THEN
+        GIVE error("frmanager: downloaded " JOINED WITH label JOINED WITH " is empty").
+    OTHERWISE
+        GIVE().
+    END IF.
+END FUNCTION.
+
 DEFINE UNCONFINED FUNCTION cmdSelfUpdate TAKING state AS Space<ManagerState> GIVING Unit.
     LET prefix BE prefixDir().
     LET share BE prefix JOINED WITH "/share/frottle".
@@ -656,6 +676,14 @@ DEFINE UNCONFINED FUNCTION cmdSelfUpdate TAKING state AS Space<ManagerState> GIV
         "/selfhost/frottle.fr.new").
     LET mUrl BE base JOINED WITH "frmanager/" JOINED WITH mSha JOINED WITH "/frmanager.fr".
     PERFORM downloadFile(mUrl, share JOINED WITH "/frmanager.fr.new").
+    PERFORM requireNonEmptyFile(share JOINED WITH "/lib/prelude.fr.new", "prelude").
+    PERFORM requireNonEmptyFile(share JOINED WITH "/selfhost/frottle.fr.new", "selfhost").
+    PERFORM requireNonEmptyFile(share JOINED WITH "/frmanager.fr.new", "frmanager").
+    IF NOT isElfBinary(share JOINED WITH "/frottle-seed.new") THEN
+        GIVE error("frmanager: downloaded frottle-seed is not a valid ELF binary").
+    OTHERWISE
+        GIVE().
+    END IF.
     PERFORM copyFile(share JOINED WITH "/frottle-seed.new", prefix JOINED WITH "/bin/frottle").
     PERFORM chmod(prefix JOINED WITH "/bin/frottle", 493).
     PERFORM copyFile(share JOINED WITH "/lib/prelude.fr.new", share JOINED WITH "/lib/prelude.fr").
