@@ -8,6 +8,7 @@ struct ManagerState {
     lastPackage: String,
 }
 
+#[unconfined]
 fn forEach<T>(f: fn(T) -> Unit, xs: List<T>) -> Unit {
     match xs {
         Nil => (),
@@ -100,7 +101,28 @@ fn frottleRepo() -> String {
 #[unconfined]
 fn frottleBin() -> String {
     let b = envVar("FROTTLE_BIN");
-    if strLength(b) == 0 { "target/release/frottle" } else { b }
+    if strLength(b) == 0 { "bootstrap/frottle-seed" } else { b }
+}
+
+fn validPkgChar(c: String) -> Bool {
+    let n = charCode(c);
+    (n >= 97 && n <= 122) || (n >= 48 && n <= 57) || n == 45 || n == 95
+}
+
+fn validPkgName(s: String) -> Bool {
+    let n = strLength(s);
+    if n == 0 {
+        false
+    } else if strContains(s, "/") || strContains(s, "\\") || strContains(s, "..") {
+        false
+    } else {
+        all(|c: String| validPkgChar(c), strChars(s))
+    }
+}
+
+fn safeRelPath(p: String) -> Bool {
+    strLength(p) > 0 && !strStartsWith(p, "/")
+        && !strContains(p, "..") && !strContains(p, "\\")
 }
 
 #[unconfined]
@@ -209,11 +231,17 @@ fn cmdInstall(state: Space<ManagerState>) -> Unit {
 
 #[unconfined]
 fn fetchPackage(pkg: String, dir: String) -> Unit {
+    if !validPkgName(pkg) {
+        error("frmanager: invalid package name `" ++ pkg ++ "`")
+    } else {
+        ()
+    };
     let pdir = dir ++ "/packages/" ++ pkg;
     mkdir(pdir);
     let base = rawBaseUrl() ++ "packages/" ++ pkg ++ "/";
     downloadFile(base ++ "frpackage", pdir ++ "/frpackage");
     let lines = splitLines(readFile(pdir ++ "/frpackage"));
+    validateManifest(pkg, lines);
     let sources = fieldValue(lines, "sources");
     let files = if strLength(sources) == 0 {
         [fieldValue(lines, "entry")]
@@ -233,7 +261,10 @@ fn cmdUpdate() -> Unit {
     mkdir(dir ++ "/packages");
     downloadFile(rawBaseUrl() ++ "index", dir ++ "/index");
     let lines = splitLines(readFile(dir ++ "/index"));
-    let names = filter(|l: String| strLength(trim(l)) > 0, lines);
+    let names = map(
+        |l: String| trim(l),
+        filter(|l: String| strLength(trim(l)) > 0, lines)
+    );
     forEach(|pkg: String| fetchPackage(pkg, dir), names);
     println("updated frackages in " ++ dir)
 }
@@ -248,7 +279,10 @@ fn cmdDownload(url: String, dest: String) -> Unit {
 fn cmdSearch(term: String) -> Unit {
     let index = readFile(frackagesDir() ++ "/index");
     let lines = splitLines(index);
-    let names = filter(|l: String| strLength(trim(l)) > 0, lines);
+    let names = map(
+        |l: String| trim(l),
+        filter(|l: String| strLength(trim(l)) > 0, lines)
+    );
     forEach(
         |pkg: String| {
             let manifest = readFile(packageDir(pkg) ++ "/frpackage");
@@ -268,7 +302,10 @@ fn cmdSearch(term: String) -> Unit {
 fn cmdList() -> Unit {
     let index = readFile(frackagesDir() ++ "/index");
     let lines = splitLines(index);
-    let names = filter(|l: String| strLength(trim(l)) > 0, lines);
+    let names = map(
+        |l: String| trim(l),
+        filter(|l: String| strLength(trim(l)) > 0, lines)
+    );
     forEach(
         |pkg: String| {
             let manifest = readFile(packageDir(pkg) ++ "/frpackage");
@@ -286,7 +323,13 @@ fn cmdInfo(pkg: String) -> Unit {
     println(readFile(packageDir(pkg) ++ "/frpackage"))
 }
 
+#[unconfined]
 fn validateManifest(pkg: String, lines: List<String>) -> Unit {
+    if !validPkgName(pkg) {
+        error("frmanager: invalid package name `" ++ pkg ++ "`")
+    } else {
+        ()
+    };
     let name = requireField(lines, "name", pkg);
     if name != pkg {
         error("manifest name `" ++ name ++ "` does not match package `" ++ pkg ++ "`")
@@ -300,12 +343,47 @@ fn validateManifest(pkg: String, lines: List<String>) -> Unit {
     } else {
         ()
     };
-    requireField(lines, "entry", pkg);
-    ()
+    let entry = requireField(lines, "entry", pkg);
+    if !safeRelPath(entry) {
+        error("package `" ++ pkg ++ "` has invalid entry path")
+    } else {
+        ()
+    };
+    let sources = fieldValue(lines, "sources");
+    if strLength(sources) > 0 {
+        forEach(
+            |src: String| if !safeRelPath(src) {
+                error("package `" ++ pkg ++ "` has invalid source path")
+            } else {
+                ()
+            },
+            splitByComma(sources)
+        )
+    } else {
+        ()
+    };
+    let deps = fieldValue(lines, "deps");
+    if strLength(deps) > 0 {
+        forEach(
+            |dep: String| if !validPkgName(dep) {
+                error("package `" ++ pkg ++ "` has invalid dependency name")
+            } else {
+                ()
+            },
+            splitByComma(deps)
+        )
+    } else {
+        ()
+    }
 }
 
 #[unconfined]
 fn cmdBuild(pkg: String, state: Space<ManagerState>) -> Unit {
+    if !validPkgName(pkg) {
+        error("frmanager: invalid package name `" ++ pkg ++ "`")
+    } else {
+        ()
+    };
     let manifest = readFile(packageDir(pkg) ++ "/frpackage");
     let lines = splitLines(manifest);
     validateManifest(pkg, lines);
@@ -322,36 +400,57 @@ fn cmdBuild(pkg: String, state: Space<ManagerState>) -> Unit {
 }
 
 #[unconfined]
+fn installPkg(pkg: String, state: Space<ManagerState>, visited: Space<List<String>>) -> Unit {
+    if !validPkgName(pkg) {
+        error("frmanager: invalid package name `" ++ pkg ++ "`")
+    } else {
+        ()
+    };
+    if elem(pkg, spaceRead(visited)) {
+        ()
+    } else {
+        spaceUpdate(visited, Cons(pkg, spaceRead(visited)));
+        cmdBuild(pkg, state);
+        let manifest = readFile(packageDir(pkg) ++ "/frpackage");
+        let lines = splitLines(manifest);
+        let deps = fieldValue(lines, "deps");
+        forEach(|dep: String| installPkg(dep, state, visited), splitByComma(deps));
+        let dest = prefixDir() ++ "/share/frottle/packages/" ++ pkg;
+        mkdir(dest);
+        let files = packageFiles(pkg);
+        forEach(
+            |file: String| {
+                let src = packageDir(pkg) ++ "/" ++ file;
+                let dst = dest ++ "/" ++ file;
+                copyFile(src, dst);
+                ()
+            },
+            files
+        );
+        copyFile(packageDir(pkg) ++ "/frpackage", dest ++ "/frpackage");
+        println("installed package " ++ pkg ++ " -> " ++ dest);
+        let cur = spaceRead(state);
+        spaceUpdate(state, ManagerState {
+            builds: cur.builds,
+            installs: cur.installs + 1,
+            lastPackage: pkg,
+        })
+    }
+}
+
+#[unconfined]
 fn cmdInstallPackage(pkg: String, state: Space<ManagerState>) -> Unit {
-    cmdBuild(pkg, state);
-    let manifest = readFile(packageDir(pkg) ++ "/frpackage");
-    let lines = splitLines(manifest);
-    let deps = fieldValue(lines, "deps");
-    forEach(|dep: String| cmdInstallPackage(dep, state), splitByComma(deps));
-    let dest = prefixDir() ++ "/share/frottle/packages/" ++ pkg;
-    mkdir(dest);
-    let files = packageFiles(pkg);
-    forEach(
-        |file: String| {
-            let src = packageDir(pkg) ++ "/" ++ file;
-            let dst = dest ++ "/" ++ file;
-            copyFile(src, dst);
-            ()
-        },
-        files
-    );
-    copyFile(packageDir(pkg) ++ "/frpackage", dest ++ "/frpackage");
-    println("installed package " ++ pkg ++ " -> " ++ dest);
-    let cur = spaceRead(state);
-    spaceUpdate(state, ManagerState {
-        builds: cur.builds,
-        installs: cur.installs + 1,
-        lastPackage: pkg,
-    })
+    let visited: Space<List<String>> = spaceNew(Nil);
+    installPkg(pkg, state, visited)
 }
 
 #[unconfined]
 fn installedPackageDir(pkg: String) -> String {
+    if !validPkgName(pkg) {
+        error("frmanager: invalid package name `" ++ pkg ++ "`")
+    } else {
+        ()
+    };
     let p1 = prefixDir() ++ "/share/frottle/packages/" ++ pkg;
     if pathExists(p1 ++ "/frpackage") {
         p1
