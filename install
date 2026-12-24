@@ -4,17 +4,28 @@
 set -eu
 
 PREFIX="${FRMANAGER_PREFIX:-/usr/local}"
-BASE="${FROTTLE_BASE:-https://raw.githubusercontent.com/frottle/frottle/main}"
-MGR="${FRMANAGER_BASE:-https://raw.githubusercontent.com/frottle/frmanager/main}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
+fetch() {
+    repo="$1"
+    path="$2"
+    out="$3"
+    sha="$(curl -fsSL "https://api.github.com/repos/$repo/commits/main" \
+        | sed -n 's/^  "sha": "\([0-9a-f]*\)".*/\1/p' | head -n 1)"
+    if [ -z "$sha" ]; then
+        echo "failed to resolve $repo/main" >&2
+        exit 1
+    fi
+    curl -fsSL "https://raw.githubusercontent.com/$repo/$sha/$path" -o "$out"
+}
+
 mkdir -p "$TMP/repo/lib" "$TMP/repo/selfhost"
-curl -fsSL "$BASE/bootstrap/frottle-seed" -o "$TMP/frottle-seed"
+fetch frottle/frottle bootstrap/frottle-seed "$TMP/frottle-seed"
 chmod +x "$TMP/frottle-seed"
-curl -fsSL "$BASE/lib/prelude.fr" -o "$TMP/repo/lib/prelude.fr"
-curl -fsSL "$BASE/selfhost/frottle.fr" -o "$TMP/repo/selfhost/frottle.fr"
-curl -fsSL "$MGR/frmanager.fr" -o "$TMP/frmanager.fr"
+fetch frottle/frottle lib/prelude.fr "$TMP/repo/lib/prelude.fr"
+fetch frottle/frottle selfhost/frottle.fr "$TMP/repo/selfhost/frottle.fr"
+fetch frottle/frmanager frmanager.fr "$TMP/frmanager.fr"
 
 FRACKAGES_DIR="${FRACKAGES_DIR:-$PREFIX/share/frottle/frackages}"
 export FRACKAGES_DIR

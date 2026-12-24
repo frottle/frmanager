@@ -180,8 +180,11 @@ fn cmdInstall(state: Space<ManagerState>) -> Unit {
     runCommand("install", ["-Dm644", selfhostSrc, selfhostDst]);
     let mgrDst = share ++ "/frmanager.fr";
     runCommand("install", ["-Dm644", frmanagerSrc(), mgrDst]);
-    let launcher = "#!/bin/sh\nexec " ++ prefix ++ "/bin/frottle run "
-        ++ mgrDst ++ " \"$@\"\n";
+    let launcher = "#!/bin/sh\n"
+        ++ "export FRACKAGES_DIR=\"${FRACKAGES_DIR:-" ++ prefix
+        ++ "/share/frottle/frackages}\"\n"
+        ++ "export FROTTLE_BIN=\"${FROTTLE_BIN:-" ++ prefix ++ "/bin/frottle}\"\n"
+        ++ "exec " ++ prefix ++ "/bin/frottle run " ++ mgrDst ++ " \"$@\"\n";
     writeFile(prefix ++ "/bin/frmanager", launcher);
     runCommand("chmod", ["755", prefix ++ "/bin/frmanager"]);
     println("installed frottle -> " ++ prefix ++ "/bin/frottle");
