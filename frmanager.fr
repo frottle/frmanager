@@ -184,7 +184,7 @@ fn packageFiles(pkg: String) -> List<String> {
 fn printUsage() -> Unit {
     println("frmanager - Frottle package manager");
     println("usage: frottle run frmanager.fr <command> [package]");
-    println("  install                  install frottle system-wide or user-local");
+    println("  install [package]        install frottle, or a package if named");
     println("  update                   download/update frackages");
     println("  list                     list packages in the index");
     println("  info <package>           show a package manifest");
@@ -219,7 +219,10 @@ fn cmdInstall(state: Space<ManagerState>) -> Unit {
         ++ "/share/frottle/frackages}\"\n"
         ++ "export FROTTLE_BIN=\"${FROTTLE_BIN:-" ++ prefix ++ "/bin/frottle}\"\n"
         ++ "exec " ++ prefix ++ "/bin/frottle run " ++ mgrDst ++ " \"$@\"\n";
-    writeFile(prefix ++ "/bin/frmanager", launcher);
+    let launcherTmp = prefix ++ "/bin/frmanager.tmp";
+    writeFile(launcherTmp, launcher);
+    copyFile(launcherTmp, prefix ++ "/bin/frmanager");
+    removePath(launcherTmp);
     chmod(prefix ++ "/bin/frmanager", 493);
     println("installed frottle -> " ++ prefix ++ "/bin/frottle");
     println("installed frmanager -> " ++ prefix ++ "/bin/frmanager");
@@ -549,7 +552,10 @@ fn cmdStatus(state: Space<ManagerState>) -> Unit {
 #[unconfined]
 fn dispatch(cmd: String, args: List<String>, state: Space<ManagerState>) -> Unit {
     if cmd == "install" {
-        cmdInstall(state)
+        match args {
+            Cons(pkg, _) => cmdInstallPackage(pkg, state),
+            Nil => cmdInstall(state),
+        }
     } else if cmd == "update" {
         cmdUpdate()
     } else if cmd == "list" {

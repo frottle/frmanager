@@ -30,6 +30,7 @@ Set `FRMANAGER_PREFIX` to install elsewhere.
 
 ```sh
 frmanager install                  # install frottle + frmanager
+frmanager install <package>        # alias for install-package <package>
 frmanager update                   # download/update frackages (Frottle HTTPS)
 frmanager list                     # list packages
 frmanager search <term>            # search packages
