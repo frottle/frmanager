@@ -191,11 +191,43 @@ fn shortSha(sha: String) -> String {
     if strLength(sha) > 7 { strSlice(sha, 0, 7) } else { sha }
 }
 
+fn indexOfSubFrom(s: String, needle: String, start: Int) -> Int {
+    let n = strLength(s);
+    let m = strLength(needle);
+    if start + m > n {
+        -1
+    } else if strSlice(s, start, start + m) == needle {
+        start
+    } else {
+        indexOfSubFrom(s, needle, start + 1)
+    }
+}
+
+fn extractShaFromText(text: String) -> String {
+    let key = indexOfSubFrom(text, "\"sha\"", 0);
+    if key < 0 {
+        ""
+    } else {
+        let colon = findCharFrom(text, ":", key);
+        if colon < 0 {
+            ""
+        } else {
+            let q1 = findQuote(text, colon + 1);
+            if q1 < 0 {
+                ""
+            } else {
+                let q2 = findQuote(text, q1 + 1);
+                if q2 < 0 { "" } else { strSlice(text, q1 + 1, q2) }
+            }
+        }
+    }
+}
+
 #[unconfined]
 fn latestSha(repo: String) -> String {
     let url = "https://api.github.com/repos/" ++ repo ++ "/commits/main";
     let body = httpRequestUrl("GET", url, "");
-    let sha = findShaLine(splitLines(body));
+    let sha = extractShaFromText(body);
     if strLength(sha) == 0 {
         error("frmanager: could not resolve latest commit for " ++ repo)
     } else {
